@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,\n  Bot,
+  ArrowLeft,
+  Bot,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -42,6 +43,7 @@ import {
   StudioPreferences,
   StudioProject,
   SceneElement,
+  RigPoint,
 } from '../../types/studio';
 import { createBlankDataUrl, createId, generateThumbnailDataUrl } from '../../utils/canvasHelpers';
 import {
@@ -51,7 +53,8 @@ import {
   exportSceneAsWebM,
 } from '../../utils/exporters';
 import { DrawingCanvas, DrawingCanvasHandle } from './DrawingCanvas';
-import { ColorBrushSheet, StudioActionsSheet } from './StudioControlsModal';\nimport { CreativeAssistantPanel } from './CreativeAssistantPanel';
+import { ColorBrushSheet, StudioActionsSheet } from './StudioControlsModal';
+import { CreativeAssistantPanel } from './CreativeAssistantPanel';
 
 interface StudioWorkspaceProps {
   project: StudioProject;
