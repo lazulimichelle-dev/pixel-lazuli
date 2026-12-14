@@ -479,7 +479,11 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
 
       if (tool === 'rig') {
         const target = sceneElements.find((item) => item.id === selectedElementId && item.visible && !item.locked);
-        if (!target) return;
+        if (!target) {
+          const hit = [...sceneElements].reverse().find((item) => item.visible && pt.x >= item.x && pt.x <= item.x + item.width && pt.y >= item.y && pt.y <= item.y + item.height);
+          onSelectElement?.(hit?.id || null);
+          return;
+        }
         const pivotX = target.pivotX ?? 0.5;
         const pivotY = target.pivotY ?? 0.5;
         const originX = target.x + pivotX * target.width;
@@ -802,6 +806,13 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             />
           ))}
 
+          {sceneElements.filter((item) => item.id === selectedElementId && item.visible).map((item) => {
+            const px = item.pivotX ?? 0.5;
+            const py = item.pivotY ?? 0.5;
+            const ox = item.x + px * item.width;
+            const oy = item.y + py * item.height;
+            return <div key={item.id + '-pivot'} title="Pivô de rotação" className="pointer-events-none absolute z-10 h-4 w-4 rounded-full border-2 border-white bg-amber-500 shadow-lg" style={{ left: ox, top: oy, transform: 'translate(-50%, -50%)' }} />;
+          })}
           {sceneElements.filter((item) => item.id === selectedElementId && item.visible).flatMap((item) => (item.rigPoints || []).map((point) => {
             const px = item.pivotX ?? 0.5;
             const py = item.pivotY ?? 0.5;
