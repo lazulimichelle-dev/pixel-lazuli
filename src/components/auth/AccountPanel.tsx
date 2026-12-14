@@ -42,11 +42,20 @@ export function AccountPanel({ projects, onRestore }: Props) {
     setBusy(true); setError(''); setMessage('');
     try {
       if (mode === 'signup') {
-        const { data, error: authError } = await supabase.auth.signUp({ email, password, options: { data: { display_name: email.split('@')[0] } } });
+        const { data, error: authError } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            emailRedirectTo: window.location.origin,
+            data: { display_name: email.split('@')[0] },
+          },
+        });
         if (authError) throw authError;
         setMessage(data.session ? 'Conta criada e conectada.' : 'Conta criada. Confira seu e-mail para confirmar o cadastro.');
       } else if (mode === 'reset') {
-        const { error: authError } = await supabase.auth.resetPasswordForEmail(email);
+        const { error: authError } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo: window.location.origin,
+        });
         if (authError) throw authError;
         setMessage('Enviamos as instruções de recuperação para seu e-mail, se ele estiver cadastrado.');
       } else {
