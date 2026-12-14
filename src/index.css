@@ -56,3 +56,39 @@
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+
+/* Pixel Lazúli — identidade visual azul-lazúli */
+:root { color-scheme: light; }
+.dark { color-scheme: dark; }
+.dark body { background: #070B16; color: #EAF0FF; }
+.dark ::selection { background: rgba(79, 113, 255, .38); color: white; }
+.dark button, .dark a, .dark input, .dark select, .dark textarea { -webkit-tap-highlight-color: transparent; }
+.dark button:focus-visible, .dark a:focus-visible, .dark input:focus-visible, .dark select:focus-visible, .dark textarea:focus-visible {
+  outline: 2px solid #7AA2FF; outline-offset: 3px;
+}
+.dark button { transition-property: color, background-color, border-color, box-shadow, transform, opacity; }
+.dark header { background: rgba(13,20,38,.94); border-color: #263653; }
+.dark main { color: #EAF0FF; }
+.dark main .bg-\[\#10182E\], .dark main .bg-\[\#111930\] { background-color: #0D1426; }
+.dark main .bg-\[\#0B1122\], .dark main .bg-\[\#0A1022\] { background-color: #080F20; }
+.dark main [class*="border-slate-800"] { border-color: #263653; }
+.dark main [class*="rounded-2xl"], .dark main [class*="rounded-3xl"] { box-shadow: 0 12px 32px rgba(0,0,0,.12); }
+.dark main input:not([type="range"]):not([type="color"]), .dark main textarea, .dark main select {
+  background-color: #080F20; border-color: #2A3B5D; color: #EDF3FF;
+}
+.dark main input::placeholder, .dark main textarea::placeholder { color: #8D9BB8; opacity: 1; }
+.dark .bg-gradient-to-br.from-\[\#0F1B3D\] {
+  background-image: linear-gradient(118deg,#102B63 0%,#263A91 52%,#512C87 100%);
+  border-color: rgba(111,145,255,.42);
+  box-shadow: 0 24px 60px rgba(24,45,110,.22);
+}
+.dark nav[aria-label="Navegação principal"] { background: rgba(13,20,38,.97); border-color: #263653; }
+.dark nav[aria-label="Navegação principal"] button[aria-current="page"] { color: #9AB7FF; }
+@media (max-width: 767px) {
+  body { overflow-x: hidden; }
+  #root { min-width: 0; width: 100%; overflow-x: clip; }
+  main { min-width: 0; }
+  nav[aria-label="Navegação principal"] button { min-width: 0; padding-inline: 1px; }
+  nav[aria-label="Navegação principal"] button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+}
