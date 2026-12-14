@@ -916,7 +916,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                       </div>
                       <div className="mt-3 border-t border-slate-800 pt-3 space-y-2">
                         <p className="text-xs font-semibold text-slate-200">Pontos móveis e fixos</p>
-                        <p className="text-[10px] text-slate-400">Defina a posição dentro da camada. Um ponto fixo pode ser usado como pivô de rotação.</p>
+                        <p className="text-[10px] text-slate-400">Crie pontos no ombro, cotovelo ou outro local. Toque em “Usar pivô” no ponto desejado; depois escolha Modo Articular e arraste o ponto laranja.</p>
                         <label className="block text-[10px] text-slate-400">Nome<input value={rigPointDraft.name} onChange={(e)=>setRigPointDraft(v=>({...v,name:e.target.value}))} className="mt-1 w-full rounded bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white"/></label>
                         <div className="grid grid-cols-3 gap-1">
                           <label className="text-[10px] text-slate-400">Tipo<select value={rigPointDraft.kind} onChange={(e)=>setRigPointDraft(v=>({...v,kind:e.target.value as RigPoint['kind']}))} className="mt-1 w-full rounded bg-slate-900 border border-slate-700 px-1 py-1.5 text-xs text-white"><option value="fixed">Fixo</option><option value="joint">Articulação</option><option value="deform">Deformação</option></select></label>
@@ -967,7 +967,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
             {tool === 'rig' && (
               <div className="absolute bottom-16 left-1/2 z-20 -translate-x-1/2 max-w-[90%] rounded-xl border border-violet-400/40 bg-[#17112D]/95 px-3 py-2 text-center text-[11px] text-violet-100 shadow-xl">
-                Modo Articular: selecione uma parte, depois arraste um ponto roxo ou amarelo para girá-la sem mover o papel.
+                Modo Articular: selecione uma parte, escolha “Usar pivô” no ponto desejado e arraste o ponto laranja para girar só essa parte.
               </div>
             )}
 
