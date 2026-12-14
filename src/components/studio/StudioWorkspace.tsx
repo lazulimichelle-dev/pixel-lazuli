@@ -40,6 +40,7 @@ import {
   DrawingTool,
   StudioPreferences,
   StudioProject,
+  SceneElement,
 } from '../../types/studio';
 import { createBlankDataUrl, createId, generateThumbnailDataUrl } from '../../utils/canvasHelpers';
 import {
@@ -98,6 +99,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [previewTheater, setPreviewTheater] = useState(false);
   const [timelineExpanded, setTimelineExpanded] = useState(true);
+  const [layersOpen, setLayersOpen] = useState(true);
+  const [stabilizer, setStabilizer] = useState(25);
 
   const [colorSheetOpen, setColorSheetOpen] = useState(false);
   const [actionsSheetOpen, setActionsSheetOpen] = useState(false);
@@ -131,6 +134,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   }, [activeScene, activeFrameId]);
 
   const activeFrame: AnimationFrame = activeScene.frames[activeFrameIndex] || activeScene.frames[0];
+  const sceneElements = activeFrame.elements || [];
+  const selectedElement = sceneElements[sceneElements.length - 1];
   const prevFrame = activeFrameIndex > 0 ? activeScene.frames[activeFrameIndex - 1] : undefined;
   const nextFrame =
     activeFrameIndex < activeScene.frames.length - 1
@@ -250,6 +255,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     setIsPlaying(false);
     const copy: AnimationFrame = {
       ...activeFrame,
+      layers: activeFrame.layers ? JSON.parse(JSON.stringify(activeFrame.layers)) : undefined,
+      elements: activeFrame.elements ? JSON.parse(JSON.stringify(activeFrame.elements)) : undefined,
       id: createId('frm'),
       name: `${activeFrame.name} (cópia)`,
     };
@@ -313,21 +320,81 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     showToast(`${newScene.title} criada`);
   };
 
+  const addSceneElement = useCallback(async (imageDataUrl: string, name: string, kind: SceneElement['kind']) => {
+    const image = new Image();
+    image.src = imageDataUrl;
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('Não foi possível abrir a imagem.'));
+    });
+    const scale = Math.min((draft.width * 0.65) / image.width, (draft.height * 0.65) / image.height, 1);
+    const width = Math.max(1, image.width * scale);
+    const height = Math.max(1, image.height * scale);
+    const element: SceneElement = {
+      id: createId('elm'), name, kind, imageDataUrl,
+      x: Math.round((draft.width - width) / 2),
+      y: Math.round((draft.height - height) / 2),
+      width, height, rotation: 0, opacity: 1, visible: true, locked: false,
+    };
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
+        ...frame, elements: [...(frame.elements || []), element],
+      })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+    showToast(`${name} adicionado como camada independente`);
+  }, [draft, activeScene.id, activeFrame.id, persistDraft, showToast]);
+
   const handleImportFile = (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      showToast('Escolha uma imagem PNG, JPG, WEBP ou GIF.');
+      return;
+    }
     const reader = new FileReader();
-    reader.onload = async () => {
-      if (typeof reader.result === 'string' && canvasHandleRef.current) {
-        await canvasHandleRef.current.importImageUrl(reader.result);
-        showToast('Imagem importada no quadro');
-      }
+    reader.onload = () => {
+      if (typeof reader.result === 'string') void addSceneElement(reader.result, file.name.replace(/\\.[^.]+$/, '') || 'Imagem importada', 'imported');
     };
     reader.readAsDataURL(file);
   };
 
   const handleStampCharacter = async (imageDataUrl: string) => {
-    if (!canvasHandleRef.current) return;
-    await canvasHandleRef.current.importImageUrl(imageDataUrl);
-    showToast('Personagem inserido no quadro');
+    await addSceneElement(imageDataUrl, 'Personagem do Market', 'character');
+  };
+
+  const updateSceneElement = (id: string, patch: Partial<SceneElement>) => {
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
+        ...frame,
+        elements: (frame.elements || []).map((element) => element.id === id ? { ...element, ...patch } : element),
+      })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+  };
+
+  const moveSceneElement = (id: string, direction: -1 | 1) => {
+    const items = [...sceneElements];
+    const index = items.findIndex((item) => item.id === id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= items.length) return;
+    [items[index], items[target]] = [items[target], items[index]];
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({ ...frame, elements: items })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+  };
+
+  const removeSceneElement = (id: string) => {
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
+        ...frame, elements: (frame.elements || []).filter((element) => element.id !== id),
+      })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+    showToast('Camada removida');
   };
 
   const handleExportPng = async (includeBg: boolean) => {
@@ -586,6 +653,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               ref={canvasHandleRef}
               frameId={activeFrame.id}
               frameImageDataUrl={activeFrame.imageDataUrl}
+              sceneElements={sceneElements}
+              stabilizer={stabilizer}
               prevFrameImageDataUrl={prevFrame?.imageDataUrl}
               nextFrameImageDataUrl={nextFrame?.imageDataUrl}
               onionSkinEnabled={preferences.onionSkinEnabled}
