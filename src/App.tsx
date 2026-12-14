@@ -3,6 +3,7 @@ import {
   BookOpen,
   Brush,
   Copy,
+  Download,
   Film,
   FolderOpen,
   Home,
@@ -39,6 +40,7 @@ import { MarketplaceView } from './components/marketplace/MarketplaceView';
 import { NewProjectModal } from './components/modals/NewProjectModal';
 import { AccountPanel } from './components/auth/AccountPanel';
 import { supabase } from './lib/supabase';
+import { InstallAppButton } from './components/InstallAppButton';
 
 type FilterTab = 'all' | ProjectCategory;
 
@@ -495,6 +497,9 @@ export default function App() {
                 <p className="text-sm sm:text-base text-blue-100/80 leading-relaxed">
                   Um estúdio acessível para celular e computador. Seus desenhos manuais são preservados integralmente, com animação gratuita quadro a quadro.
                 </p>
+                <div className="pt-2">
+                  <InstallAppButton />
+                </div>
               </div>
 
               <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-3">
