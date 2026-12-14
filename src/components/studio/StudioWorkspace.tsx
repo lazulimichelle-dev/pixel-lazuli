@@ -1181,7 +1181,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         </aside>
       </div>
 
-      {assistantOpen && <CreativeAssistantPanel project={draft} onClose={() => setAssistantOpen(false)} />}
+      {assistantOpen && <CreativeAssistantPanel project={draft} onClose={() => setAssistantOpen(false)} onAddImage={(dataUrl, name) => addSceneElement(dataUrl, name, 'imported')} />}
 
       {/* Bottom 2D Frame-by-Frame Animation Timeline */}
       <section className="shrink-0 border-t border-slate-800 bg-[#0B1122]">
