@@ -405,7 +405,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       draft.height,
       activeScene.backgroundColor,
       includeBg,
-      `${draft.title}-${activeFrame.name}`
+      `${draft.title}-${activeFrame.name}`,
+      activeFrame.elements || []
     );
     showToast('PNG exportado com sucesso');
   };
