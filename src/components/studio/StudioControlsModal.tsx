@@ -2,6 +2,7 @@ import React from 'react';
 import { Check, Lock, Sparkles, Upload, X } from 'lucide-react';
 import { ArtworkMode, StudioProject } from '../../types/studio';
 import { futureCreativeAssistant } from '../../services/futureIntegrations';
+import { getRiggedTemplatePreview, RIGGED_CHARACTER_TEMPLATES } from '../../utils/riggedCharacterTemplates';
 
 export const STUDIO_SWATCHES = [
   '#0F172A',
@@ -359,15 +360,31 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
             />
           </label>
 
-          <div className="space-y-2 rounded-xl border border-violet-400/30 bg-violet-50/70 dark:bg-violet-500/10 p-3">
+          <div className="space-y-3 rounded-xl border border-violet-400/30 bg-violet-50/70 dark:bg-violet-500/10 p-3">
             <div>
-              <p className="text-sm font-semibold text-violet-800 dark:text-violet-200">Personagens prontos para animar</p>
-              <p className="text-xs text-violet-700/80 dark:text-violet-200/70">Modelos separados em partes, com articulações e conexões já configuradas.</p>
+              <p className="text-sm font-semibold text-violet-800 dark:text-violet-200">Biblioteca ilustrada — prontos para animar</p>
+              <p className="text-xs text-violet-700/80 dark:text-violet-200/70">Escolha uma miniatura para inserir o personagem completo. Cada peça entra em sua própria camada, com articulações e conexões preparadas.</p>
             </div>
-            <button type="button" onClick={() => { onInsertRiggedTemplate('basic-human'); onClose(); }} className="w-full min-h-[48px] rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold">
-              + Inserir humano básico articulado
-            </button>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400">Mais modelos serão adicionados à biblioteca.</p>
+            <div className="grid grid-cols-2 gap-2.5">
+              {RIGGED_CHARACTER_TEMPLATES.map((template) => (
+                <button
+                  key={template.id}
+                  type="button"
+                  onClick={() => { onInsertRiggedTemplate(template.id); onClose(); }}
+                  className="min-w-0 overflow-hidden rounded-xl border border-violet-200 dark:border-violet-400/20 bg-white dark:bg-[#0B1122] p-2 text-left hover:border-violet-500 hover:shadow-md transition-all focus:outline-none focus:ring-2 focus:ring-violet-500"
+                >
+                  <div className="h-32 rounded-lg bg-gradient-to-b from-violet-50 to-slate-100 dark:from-slate-800 dark:to-slate-900 flex items-center justify-center overflow-hidden">
+                    <img src={getRiggedTemplatePreview(template)} alt={template.name} className="h-full w-full object-contain" />
+                  </div>
+                  <div className="pt-2">
+                    <span className="text-[9px] uppercase tracking-wide font-bold text-violet-600 dark:text-violet-300">{template.category}</span>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight">{template.name}</p>
+                    <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400 leading-snug line-clamp-2">{template.description}</p>
+                    <span className="mt-2 inline-flex text-[10px] font-semibold text-violet-700 dark:text-violet-300">+ Inserir para animar</span>
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
 
           {availableCharacters.length > 0 && (
