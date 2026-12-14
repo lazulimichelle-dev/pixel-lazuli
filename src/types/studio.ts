@@ -52,6 +52,8 @@ export interface SceneElement {
   locked: boolean;
   /** Optional parent layer; children follow the parent's translation and rotation. */
   parentId?: string;
+  /** Joint marker on the parent layer where this part is attached. */
+  parentJointId?: string;
   pivotX?: number;
   pivotY?: number;
   rigPoints?: RigPoint[];
