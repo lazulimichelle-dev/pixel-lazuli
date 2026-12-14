@@ -159,7 +159,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       }
       const runSave = async () => {
         const firstScene = nextDraft.scenes[0];
-        const coverFrame = firstScene?.frames[0]?.imageDataUrl || '';
+        const firstFrame = firstScene?.frames[0];
+        const coverFrame = firstFrame?.elements?.find((element) => element.visible)?.imageDataUrl || firstFrame?.imageDataUrl || '';
         const thumb = await generateThumbnailDataUrl(
           coverFrame,
           nextDraft.width,
@@ -358,7 +359,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     }
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') void addSceneElement(reader.result, file.name.replace(/\\.[^.]+$/, '') || 'Imagem importada', 'imported');
+      if (typeof reader.result === 'string') void addSceneElement(reader.result, file.name.replace(/\.[^.]+$/, '') || 'Imagem importada', 'imported');
     };
     reader.readAsDataURL(file);
   };
