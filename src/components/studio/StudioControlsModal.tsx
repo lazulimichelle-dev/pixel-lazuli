@@ -292,6 +292,7 @@ interface PreservationAndExportModalProps {
   onImportImageFile: (file: File) => void;
   availableCharacters: StudioProject[];
   onStampCharacter: (imageDataUrl: string) => void;
+  onInsertRiggedTemplate: (templateId: string) => void;
 }
 
 export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
@@ -307,6 +308,7 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
   onImportImageFile,
   availableCharacters,
   onStampCharacter,
+  onInsertRiggedTemplate,
 }) => {
   if (!open) return null;
 
@@ -356,6 +358,17 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
               }}
             />
           </label>
+
+          <div className="space-y-2 rounded-xl border border-violet-400/30 bg-violet-50/70 dark:bg-violet-500/10 p-3">
+            <div>
+              <p className="text-sm font-semibold text-violet-800 dark:text-violet-200">Personagens prontos para animar</p>
+              <p className="text-xs text-violet-700/80 dark:text-violet-200/70">Modelos separados em partes, com articulações e conexões já configuradas.</p>
+            </div>
+            <button type="button" onClick={() => { onInsertRiggedTemplate('basic-human'); onClose(); }} className="w-full min-h-[48px] rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-semibold">
+              + Inserir humano básico articulado
+            </button>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">Mais modelos serão adicionados à biblioteca.</p>
+          </div>
 
           {availableCharacters.length > 0 && (
             <div className="space-y-2">
