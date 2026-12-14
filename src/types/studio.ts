@@ -27,12 +27,28 @@ export interface CanvasLayerData {
   imageDataUrl: string; // PNG data URL with transparency
 }
 
+export interface SceneElement {
+  id: string;
+  name: string;
+  kind: 'character' | 'background' | 'object' | 'imported';
+  imageDataUrl: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  opacity: number;
+  visible: boolean;
+  locked: boolean;
+}
+
 export interface AnimationFrame {
   id: string;
   name: string;
   durationMultiplier: number; // default 1
   imageDataUrl: string; // Flattened or primary raster layer PNG data URL
   layers?: CanvasLayerData[]; // Optional multi-layer support for character/advanced editing
+  elements?: SceneElement[]; // Independent scene assets, ordered back-to-front
   notes?: string;
 }
 

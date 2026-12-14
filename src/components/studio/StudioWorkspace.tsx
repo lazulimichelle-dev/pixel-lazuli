@@ -40,6 +40,7 @@ import {
   DrawingTool,
   StudioPreferences,
   StudioProject,
+  SceneElement,
 } from '../../types/studio';
 import { createBlankDataUrl, createId, generateThumbnailDataUrl } from '../../utils/canvasHelpers';
 import {
@@ -98,6 +99,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [previewTheater, setPreviewTheater] = useState(false);
   const [timelineExpanded, setTimelineExpanded] = useState(true);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [stabilizer, setStabilizer] = useState(25);
 
   const [colorSheetOpen, setColorSheetOpen] = useState(false);
   const [actionsSheetOpen, setActionsSheetOpen] = useState(false);
@@ -131,6 +135,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   }, [activeScene, activeFrameId]);
 
   const activeFrame: AnimationFrame = activeScene.frames[activeFrameIndex] || activeScene.frames[0];
+  const sceneElements = activeFrame.elements || [];
+  const selectedElement = sceneElements.find((element) => element.id === selectedElementId) || sceneElements[sceneElements.length - 1];
   const prevFrame = activeFrameIndex > 0 ? activeScene.frames[activeFrameIndex - 1] : undefined;
   const nextFrame =
     activeFrameIndex < activeScene.frames.length - 1
@@ -153,7 +159,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       }
       const runSave = async () => {
         const firstScene = nextDraft.scenes[0];
-        const coverFrame = firstScene?.frames[0]?.imageDataUrl || '';
+        const firstFrame = firstScene?.frames[0];
+        const coverFrame = firstFrame?.elements?.find((element) => element.visible)?.imageDataUrl || firstFrame?.imageDataUrl || '';
         const thumb = await generateThumbnailDataUrl(
           coverFrame,
           nextDraft.width,
@@ -250,6 +257,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     setIsPlaying(false);
     const copy: AnimationFrame = {
       ...activeFrame,
+      layers: activeFrame.layers ? JSON.parse(JSON.stringify(activeFrame.layers)) : undefined,
+      elements: activeFrame.elements ? JSON.parse(JSON.stringify(activeFrame.elements)) : undefined,
       id: createId('frm'),
       name: `${activeFrame.name} (cópia)`,
     };
@@ -313,21 +322,85 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     showToast(`${newScene.title} criada`);
   };
 
+  const addSceneElement = useCallback(async (imageDataUrl: string, name: string, kind: SceneElement['kind']) => {
+    const image = new Image();
+    image.src = imageDataUrl;
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('Não foi possível abrir a imagem.'));
+    });
+    const scale = Math.min((draft.width * 0.65) / image.width, (draft.height * 0.65) / image.height, 1);
+    const width = Math.max(1, image.width * scale);
+    const height = Math.max(1, image.height * scale);
+    const element: SceneElement = {
+      id: createId('elm'), name, kind, imageDataUrl,
+      x: Math.round((draft.width - width) / 2),
+      y: Math.round((draft.height - height) / 2),
+      width, height, rotation: 0, opacity: 1, visible: true, locked: false,
+    };
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
+        ...frame, elements: [...(frame.elements || []), element],
+      })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+    showToast(`${name} adicionado como camada independente`);
+  }, [draft, activeScene.id, activeFrame.id, persistDraft, showToast]);
+
   const handleImportFile = (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      showToast('Escolha uma imagem PNG, JPG, WEBP ou GIF.');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      showToast('Imagem muito grande. Use um arquivo de até 8 MB.');
+      return;
+    }
     const reader = new FileReader();
-    reader.onload = async () => {
-      if (typeof reader.result === 'string' && canvasHandleRef.current) {
-        await canvasHandleRef.current.importImageUrl(reader.result);
-        showToast('Imagem importada no quadro');
-      }
+    reader.onload = () => {
+      if (typeof reader.result === 'string') void addSceneElement(reader.result, file.name.replace(/\.[^.]+$/, '') || 'Imagem importada', 'imported');
     };
     reader.readAsDataURL(file);
   };
 
   const handleStampCharacter = async (imageDataUrl: string) => {
-    if (!canvasHandleRef.current) return;
-    await canvasHandleRef.current.importImageUrl(imageDataUrl);
-    showToast('Personagem inserido no quadro');
+    await addSceneElement(imageDataUrl, 'Personagem do Market', 'character');
+  };
+
+  const updateSceneElement = (id: string, patch: Partial<SceneElement>) => {
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
+        ...frame,
+        elements: (frame.elements || []).map((element) => element.id === id ? { ...element, ...patch } : element),
+      })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+  };
+
+  const moveSceneElement = (id: string, direction: -1 | 1) => {
+    const items = [...sceneElements];
+    const index = items.findIndex((item) => item.id === id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= items.length) return;
+    [items[index], items[target]] = [items[target], items[index]];
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({ ...frame, elements: items })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+  };
+
+  const removeSceneElement = (id: string) => {
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
+        ...frame, elements: (frame.elements || []).filter((element) => element.id !== id),
+      })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+    showToast('Camada removida');
   };
 
   const handleExportPng = async (includeBg: boolean) => {
@@ -337,7 +410,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       draft.height,
       activeScene.backgroundColor,
       includeBg,
-      `${draft.title}-${activeFrame.name}`
+      `${draft.title}-${activeFrame.name}`,
+      activeFrame.elements || []
     );
     showToast('PNG exportado com sucesso');
   };
@@ -586,6 +660,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               ref={canvasHandleRef}
               frameId={activeFrame.id}
               frameImageDataUrl={activeFrame.imageDataUrl}
+              sceneElements={sceneElements}
+              stabilizer={stabilizer}
               prevFrameImageDataUrl={prevFrame?.imageDataUrl}
               nextFrameImageDataUrl={nextFrame?.imageDataUrl}
               onionSkinEnabled={preferences.onionSkinEnabled}
@@ -611,6 +687,57 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               }}
               onZoomChange={setZoomPercent}
             />
+
+            {/* Scene layers panel: each imported asset remains an independent item. */}
+            <div className="absolute left-3 top-3 z-20">
+              <button type="button" onClick={() => setLayersOpen((open) => !open)} className="min-h-10 rounded-xl border border-slate-700 bg-[#0D1428]/95 px-3 text-xs font-semibold text-slate-100 shadow-lg">
+                <Layers className="mr-2 inline h-4 w-4 text-blue-300" /> Camadas ({sceneElements.length})
+              </button>
+              {layersOpen && (
+                <div className="mt-2 w-[min(88vw,300px)] max-h-[62vh] overflow-y-auto rounded-2xl border border-slate-700 bg-[#0D1428]/[.97] p-3 shadow-2xl">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <div><p className="text-sm font-bold text-white">Elementos da cena</p><p className="text-[11px] text-slate-400">A ordem vai do fundo para a frente.</p></div>
+                    <button type="button" onClick={() => setLayersOpen(false)} className="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-800">Fechar</button>
+                  </div>
+                  <label className="mb-3 flex min-h-10 cursor-pointer items-center justify-center rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-500">
+                    + Importar imagem
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) handleImportFile(file); event.currentTarget.value = ''; }} />
+                  </label>
+                  {sceneElements.length === 0 ? <p className="rounded-xl border border-dashed border-slate-700 p-4 text-center text-xs text-slate-400">Adicione personagens, cenários ou imagens para montar sua cena.</p> : (
+                    <div className="space-y-1.5">
+                      {[...sceneElements].reverse().map((element) => (
+                        <div key={element.id} className={`rounded-xl border p-2 ${selectedElement?.id === element.id ? 'border-blue-500 bg-blue-500/10' : 'border-slate-800 bg-slate-900/70'}`}>
+                          <div className="flex items-center gap-2">
+                            <button type="button" onClick={() => setSelectedElementId(element.id)} className="min-w-0 flex-1 truncate text-left text-xs font-medium text-slate-100">{element.name}</button>
+                            <button type="button" title={element.visible ? 'Ocultar' : 'Mostrar'} onClick={() => updateSceneElement(element.id, { visible: !element.visible })} className="rounded p-1 text-slate-300 hover:bg-slate-700">{element.visible ? <Eye className="h-4 w-4" /> : <span className="text-xs">◌</span>}</button>
+                            <button type="button" title={element.locked ? 'Desbloquear' : 'Bloquear'} onClick={() => updateSceneElement(element.id, { locked: !element.locked })} className="rounded p-1 text-slate-300 hover:bg-slate-700">{element.locked ? '🔒' : '🔓'}</button>
+                          </div>
+                          <div className="mt-1 flex items-center gap-1">
+                            <button type="button" onClick={() => moveSceneElement(element.id, -1)} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">Enviar para trás</button>
+                            <button type="button" onClick={() => moveSceneElement(element.id, 1)} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">Trazer à frente</button>
+                            <button type="button" onClick={() => removeSceneElement(element.id)} className="ml-auto rounded p-1 text-rose-300 hover:bg-rose-500/10"><Trash2 className="h-3.5 w-3.5" /></button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {selectedElement && (
+                    <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
+                      <p className="text-xs font-semibold text-slate-200">Ajustar: {selectedElement.name}</p>
+                      {([{label:'Horizontal',key:'x',min:0,max:draft.width},{label:'Vertical',key:'y',min:0,max:draft.height},{label:'Largura',key:'width',min:20,max:draft.width},{label:'Altura',key:'height',min:20,max:draft.height},{label:'Rotação',key:'rotation',min:-180,max:180},{label:'Opacidade',key:'opacity',min:0,max:1}] as const).map((control) => (
+                        <label key={control.key} className="block text-[11px] text-slate-400">{control.label}
+                          <input type="range" min={control.min} max={control.max} step={control.key === 'opacity' ? 0.05 : 1} value={selectedElement[control.key]} disabled={selectedElement.locked} onChange={(event) => updateSceneElement(selectedElement.id, { [control.key]: Number(event.target.value) })} className="mt-1 w-full accent-blue-500 disabled:opacity-30" />
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="absolute bottom-3 left-3 z-10 rounded-xl border border-slate-700 bg-[#0D1428]/90 px-3 py-2">
+              <label className="block text-[10px] font-semibold text-slate-300">Estabilizador de linha: {stabilizer}%</label>
+              <input type="range" min={0} max={100} step={5} value={stabilizer} onChange={(event) => setStabilizer(Number(event.target.value))} className="w-36 accent-blue-500" />
+            </div>
 
             {/* Floating Mobile Zoom & View Controls */}
             <div className="sm:hidden absolute top-3 right-3 flex items-center gap-1 bg-[#0D1428]/90 backdrop-blur-md border border-slate-800 rounded-xl p-1">

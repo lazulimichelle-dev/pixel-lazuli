@@ -1,6 +1,24 @@
-import { AnimationScene, StudioProject } from '../types/studio';
+import { AnimationFrame, AnimationScene, SceneElement, StudioProject } from '../types/studio';
 import { loadImage } from './canvasHelpers';
 import { encodeAnimatedGif, GifFrameInput } from './gifEncoder';
+
+async function drawFrameComposition(ctx: CanvasRenderingContext2D, frame: AnimationFrame, width: number, height: number, scaleX = 1, scaleY = 1): Promise<void> {
+  if (frame.imageDataUrl) {
+    try { const base = await loadImage(frame.imageDataUrl); ctx.drawImage(base, 0, 0, width, height); } catch { /* keep independent layers */ }
+  }
+  for (const element of (frame.elements || []) as SceneElement[]) {
+    if (!element.visible || !element.imageDataUrl) continue;
+    try {
+      const image = await loadImage(element.imageDataUrl);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, element.opacity));
+      ctx.translate((element.x + element.width / 2) * scaleX, (element.y + element.height / 2) * scaleY);
+      ctx.rotate((element.rotation * Math.PI) / 180);
+      ctx.drawImage(image, (-element.width / 2) * scaleX, (-element.height / 2) * scaleY, element.width * scaleX, element.height * scaleY);
+      ctx.restore();
+    } catch { /* skip invalid asset */ }
+  }
+}
 
 export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -30,7 +48,8 @@ export async function exportFrameAsPng(
   height: number,
   backgroundColor: string,
   includeBackground: boolean,
-  filename: string
+  filename: string,
+  elements: SceneElement[] = []
 ): Promise<void> {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -46,6 +65,17 @@ export async function exportFrameAsPng(
   if (frameImageDataUrl) {
     const img = await loadImage(frameImageDataUrl);
     ctx.drawImage(img, 0, 0, width, height);
+  }
+
+  for (const element of elements) {
+    if (!element.visible) continue;
+    const image = await loadImage(element.imageDataUrl);
+    ctx.save();
+    ctx.globalAlpha = element.opacity;
+    ctx.translate(element.x + element.width / 2, element.y + element.height / 2);
+    ctx.rotate((element.rotation * Math.PI) / 180);
+    ctx.drawImage(image, -element.width / 2, -element.height / 2, element.width, element.height);
+    ctx.restore();
   }
 
   canvas.toBlob((blob) => {
@@ -79,14 +109,7 @@ export async function exportSceneAsGif(
   for (const frame of scene.frames) {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, gw, gh);
-    if (frame.imageDataUrl) {
-      try {
-        const img = await loadImage(frame.imageDataUrl);
-        ctx.drawImage(img, 0, 0, gw, gh);
-      } catch {
-        // ignore missing frame
-      }
-    }
+    await drawFrameComposition(ctx, frame, gw, gh, scale, scale);
     const imgData = ctx.getImageData(0, 0, gw, gh);
     const delayCs = Math.max(2, Math.round((100 / Math.max(1, fps)) * (frame.durationMultiplier || 1)));
     gifFrames.push({
@@ -137,17 +160,6 @@ export async function exportSceneAsWebM(
 
   const bg = scene.backgroundColor === 'transparent' ? '#FFFFFF' : scene.backgroundColor;
 
-  const images = await Promise.all(
-    scene.frames.map(async (frame) => {
-      if (!frame.imageDataUrl) return null;
-      try {
-        return await loadImage(frame.imageDataUrl);
-      } catch {
-        return null;
-      }
-    })
-  );
-
   await new Promise<void>((resolve, reject) => {
     recorder.onstop = () => {
       const blob = new Blob(chunks, { type: 'video/webm' });
@@ -160,21 +172,20 @@ export async function exportSceneAsWebM(
 
     let idx = 0;
     const frameMs = Math.max(40, Math.round(1000 / Math.max(1, fps)));
-    const drawNext = () => {
+    const drawNext = async () => {
       if (idx >= scene.frames.length) {
         setTimeout(() => recorder.stop(), frameMs);
         return;
       }
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, width, height);
-      const img = images[idx];
-      if (img) ctx.drawImage(img, 0, 0, width, height);
+      await drawFrameComposition(ctx, scene.frames[idx], width, height);
       const mult = scene.frames[idx].durationMultiplier || 1;
       idx++;
       setTimeout(drawNext, frameMs * mult);
     };
 
-    drawNext();
+    void drawNext();
   });
 }
 

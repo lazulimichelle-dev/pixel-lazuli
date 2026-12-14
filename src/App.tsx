@@ -148,9 +148,9 @@ export default function App() {
       logline?: string;
     }) => {
       const now = Date.now();
-      const firstFrameUrl = opts.initialImageUrl || createBlankDataUrl(opts.width, opts.height);
+      const firstFrameUrl = createBlankDataUrl(opts.width, opts.height);
       const thumb = await generateThumbnailDataUrl(
-        firstFrameUrl,
+        opts.initialImageUrl || firstFrameUrl,
         opts.width,
         opts.height,
         '#F8FAFC'
@@ -177,6 +177,24 @@ export default function App() {
                 name: opts.category === 'character' ? 'Pose Padrão' : 'Quadro 1',
                 durationMultiplier: 1,
                 imageDataUrl: firstFrameUrl,
+                ...(opts.initialImageUrl
+                  ? {
+                      elements: [{
+                        id: createId('elm'),
+                        name: opts.title,
+                        kind: opts.category === 'character' ? 'character' as const : 'background' as const,
+                        imageDataUrl: opts.initialImageUrl,
+                        x: opts.category === 'character' ? Math.round((opts.width - Math.min(opts.width * 0.7, opts.height * 0.7)) / 2) : 0,
+                        y: opts.category === 'character' ? Math.round((opts.height - Math.min(opts.width * 0.7, opts.height * 0.7)) / 2) : 0,
+                        width: opts.category === 'character' ? Math.min(opts.width * 0.7, opts.height * 0.7) : opts.width,
+                        height: opts.category === 'character' ? Math.min(opts.width * 0.7, opts.height * 0.7) : opts.height,
+                        rotation: 0,
+                        opacity: 1,
+                        visible: true,
+                        locked: false,
+                      }],
+                    }
+                  : {}),
               },
             ],
           },
@@ -647,8 +665,15 @@ export default function App() {
 
         {section === 'marketplace' && (
           <MarketplaceView
-            onCreateCharacter={(title, imageDataUrl) => {
-              void handleCreateProject({ title, category: 'character', width: 340, height: 340, fps: 8, initialImageUrl: imageDataUrl });
+            onCreateCharacter={(title, imageDataUrl, isBackground) => {
+              void handleCreateProject({
+                title,
+                category: isBackground ? 'drawing' : 'character',
+                width: isBackground ? 640 : 512,
+                height: isBackground ? 420 : 512,
+                fps: 8,
+                initialImageUrl: imageDataUrl,
+              });
             }}
           />
         )}
