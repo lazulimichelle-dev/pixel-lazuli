@@ -381,6 +381,40 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     persistDraft({ ...draft, scenes: nextScenes }, immediate);
   };
 
+  const addRigPoint = () => {
+    if (!selectedElement) { showToast('Selecione uma camada primeiro.'); return; }
+    const point: RigPoint = { id: createId('rig'), name: rigPointDraft.name.trim() || 'Ponto', kind: rigPointDraft.kind, x: Math.max(0, Math.min(100, rigPointDraft.x)) / 100, y: Math.max(0, Math.min(100, rigPointDraft.y)) / 100 };
+    updateSceneElement(selectedElement.id, { rigPoints: [...(selectedElement.rigPoints || []), point] }, true);
+    showToast(point.kind === 'fixed' ? 'Ponto fixo criado' : point.kind === 'joint' ? 'Articulação criada' : 'Ponto de deformação criado');
+  };
+
+  const setRigPointAsPivot = (point: RigPoint) => {
+    if (!selectedElement) return;
+    updateSceneElement(selectedElement.id, { pivotX: point.x, pivotY: point.y }, true);
+    showToast('Pivô definido: ' + point.name);
+  };
+
+  const cropSelectedElement = async () => {
+    if (!selectedElement) { showToast('Selecione uma imagem para recortar.'); return; }
+    try {
+      const image = new Image(); image.src = selectedElement.imageDataUrl;
+      await new Promise<void>((resolve, reject) => { image.onload = () => resolve(); image.onerror = () => reject(new Error('Falha ao abrir imagem')); });
+      const x = Math.max(0, Math.min(99, cropRect.x)) / 100;
+      const y = Math.max(0, Math.min(99, cropRect.y)) / 100;
+      const w = Math.max(1, Math.min(100 - x * 100, cropRect.width)) / 100;
+      const h = Math.max(1, Math.min(100 - y * 100, cropRect.height)) / 100;
+      const sx = Math.round(x * image.naturalWidth), sy = Math.round(y * image.naturalHeight);
+      const sw = Math.max(1, Math.min(image.naturalWidth - sx, Math.round(w * image.naturalWidth)));
+      const sh = Math.max(1, Math.min(image.naturalHeight - sy, Math.round(h * image.naturalHeight)));
+      const canvas = document.createElement('canvas'); canvas.width = sw; canvas.height = sh;
+      const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Canvas indisponível');
+      ctx.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh);
+      const piece: SceneElement = { ...selectedElement, id: createId('cut'), name: selectedElement.name + ' - recorte', imageDataUrl: canvas.toDataURL('image/png'), x: selectedElement.x + x * selectedElement.width, y: selectedElement.y + y * selectedElement.height, width: w * selectedElement.width, height: h * selectedElement.height, rotation: selectedElement.rotation, pivotX: 0.5, pivotY: 0.5, rigPoints: [] };
+      const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({ ...scene, frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({ ...frame, elements: [...(frame.elements || []), piece] })) }));
+      persistDraft({ ...draft, scenes: nextScenes }, true); setSelectedElementId(piece.id);
+      showToast('Parte recortada como camada independente. O original foi preservado.');
+    } catch (error) { showToast(error instanceof Error ? error.message : 'Não foi possível recortar a imagem.'); }
+  };
   const moveSceneElementToEdge = (id: string, edge: 'back' | 'front') => {
     const items = [...sceneElements];
     const index = items.findIndex((item) => item.id === id);
