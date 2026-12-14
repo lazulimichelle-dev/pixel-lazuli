@@ -26,6 +26,7 @@ interface DrawingCanvasProps {
   tool: DrawingTool;
   color: string;
   strokeSize: number;
+  stabilizer?: number;
   opacity: number;
   isPlaying: boolean;
   onFrameChange: (newDataUrl: string) => void;
@@ -59,6 +60,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       tool,
       color,
       strokeSize,
+      stabilizer = 25,
       opacity,
       isPlaying,
       onFrameChange,
@@ -359,26 +361,37 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
 
     const drawSmoothPath = (ctx: CanvasRenderingContext2D, pts: Point[], activeTool: DrawingTool) => {
       if (pts.length === 0) return;
+      const radius = Math.round((stabilizer / 100) * 4);
+      const stablePoints = radius < 1 ? pts : pts.map((point, index) => {
+        const from = Math.max(0, index - radius);
+        const to = Math.min(pts.length - 1, index + radius);
+        const sample = pts.slice(from, to + 1);
+        return {
+          x: sample.reduce((sum, item) => sum + item.x, 0) / sample.length,
+          y: sample.reduce((sum, item) => sum + item.y, 0) / sample.length,
+          pressure: point.pressure,
+        };
+      });
       ctx.save();
-      const latestPressure = pts[pts.length - 1].pressure;
+      const latestPressure = stablePoints[stablePoints.length - 1].pressure;
       applyStrokeStyle(ctx, activeTool, latestPressure);
 
-      if (pts.length === 1) {
+      if (stablePoints.length === 1) {
         ctx.beginPath();
-        ctx.arc(pts[0].x, pts[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
+        ctx.arc(stablePoints[0].x, stablePoints[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
         return;
       }
 
       ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length - 1; i++) {
-        const midX = (pts[i].x + pts[i + 1].x) / 2;
-        const midY = (pts[i].y + pts[i + 1].y) / 2;
-        ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
+      ctx.moveTo(stablePoints[0].x, stablePoints[0].y);
+      for (let i = 1; i < stablePoints.length - 1; i++) {
+        const midX = (stablePoints[i].x + stablePoints[i + 1].x) / 2;
+        const midY = (stablePoints[i].y + stablePoints[i + 1].y) / 2;
+        ctx.quadraticCurveTo(stablePoints[i].x, stablePoints[i].y, midX, midY);
       }
-      const last = pts[pts.length - 1];
+      const last = stablePoints[stablePoints.length - 1];
       ctx.lineTo(last.x, last.y);
       ctx.stroke();
       ctx.restore();
