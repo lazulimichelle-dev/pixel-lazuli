@@ -148,9 +148,7 @@ export default function App() {
       logline?: string;
     }) => {
       const now = Date.now();
-      const firstFrameUrl = opts.initialImageUrl
-        ? createBlankDataUrl(opts.width, opts.height)
-        : createBlankDataUrl(opts.width, opts.height);
+      const firstFrameUrl = createBlankDataUrl(opts.width, opts.height);
       const thumb = await generateThumbnailDataUrl(
         opts.initialImageUrl || firstFrameUrl,
         opts.width,
