@@ -798,10 +798,20 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setActionsSheetOpen(true)}
+            aria-label="Abrir biblioteca de personagens e importação"
+            className="min-h-[44px] px-3 sm:px-4 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <GitFork className="w-4 h-4" />
+            <span>Personagens</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActionsSheetOpen(true)}
+            aria-label="Abrir exportação e preservação"
             className="min-h-[44px] px-3 sm:px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Download className="w-4 h-4" />
-            <span className="hidden xs:inline sm:inline">Exportar</span>
+            <span>Exportar</span>
           </button>
         </div>
       </header>
