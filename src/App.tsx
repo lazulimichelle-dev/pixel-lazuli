@@ -21,7 +21,6 @@ import {
   StudioProject,
 } from './types/studio';
 import {
-  DEFAULT_PREFERENCES,
   deleteProjectById,
   duplicateProject,
   ensureStarterProjects,
