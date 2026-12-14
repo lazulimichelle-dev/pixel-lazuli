@@ -384,7 +384,15 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
 
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
       if (isPlaying) return;
-      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+      // Keep pointer capture resilient on touch devices. A stale pointer can
+      // otherwise leave the canvas thinking a second finger is still active.
+      try {
+        if (!(e.currentTarget as HTMLDivElement).hasPointerCapture(e.pointerId)) {
+          (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+        }
+      } catch {
+        // Continue drawing even if the browser cannot capture this pointer.
+      }
       pointersRef.current.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
 
       // Two-finger pinch-to-zoom / pan
@@ -561,6 +569,27 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       commitCurrentCanvas();
     };
 
+    // A browser may cancel or release touch pointers when the user interacts
+    // with surrounding controls. Always clear transient gesture state so the
+    // next pencil/brush stroke can start without refreshing the page.
+    const cancelActivePointer = (e: React.PointerEvent<HTMLDivElement>) => {
+      pointersRef.current.delete(e.pointerId);
+      pointersRef.current.clear();
+      pinchStartRef.current = null;
+      isDrawingRef.current = false;
+      isPanningRef.current = false;
+      pointsRef.current = [];
+      shapeStartRef.current = null;
+      const preview = previewCanvasRef.current?.getContext('2d');
+      preview?.clearRect(0, 0, width, height);
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+      if (ctx && snapshotBeforeStrokeRef.current) {
+        ctx.putImageData(snapshotBeforeStrokeRef.current, 0, 0);
+      }
+      snapshotBeforeStrokeRef.current = null;
+    };
+
     const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
       if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > 0) {
         e.preventDefault();
@@ -586,7 +615,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishPointer}
-        onPointerCancel={finishPointer}
+        onPointerCancel={cancelActivePointer}
+        onLostPointerCapture={cancelActivePointer}
         onWheel={handleWheel}
         style={{ touchAction: 'none' }}
         className={`relative w-full h-full overflow-hidden flex items-center justify-center select-none bg-[#070B16] dark:bg-[#070B16] ${cursorClass}`}
