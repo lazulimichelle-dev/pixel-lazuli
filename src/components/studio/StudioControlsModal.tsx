@@ -20,6 +20,20 @@ export const STUDIO_SWATCHES = [
   '#94A3B8',
 ];
 
+
+const mixHexColors = (first: string, second: string, secondRatio: number) => {
+  const parse = (hex: string) => {
+    const clean = hex.replace('#', '');
+    return [0, 2, 4].map((index) => parseInt(clean.slice(index, index + 2), 16));
+  };
+  const a = parse(first);
+  const b = parse(second);
+  const ratio = Math.max(0, Math.min(100, secondRatio)) / 100;
+  return '#' + a.map((channel, index) =>
+    Math.round(channel * (1 - ratio) + b[index] * ratio).toString(16).padStart(2, '0')
+  ).join('').toUpperCase();
+};
+
 export const PAPER_BACKGROUNDS = [
   { label: 'Branco Estúdio', value: '#F8FAFC' },
   { label: 'Papel Quente', value: '#FEFCE8' },
@@ -54,6 +68,11 @@ export const ColorBrushSheet: React.FC<ColorBrushSheetProps> = ({
   backgroundColor,
   onBackgroundColorChange,
 }) => {
+  const [mixColorA, setMixColorA] = React.useState(color);
+  const [mixColorB, setMixColorB] = React.useState('#FFFFFF');
+  const [mixRatio, setMixRatio] = React.useState(50);
+  const mixedColor = mixHexColors(mixColorA, mixColorB, mixRatio);
+
   if (!open) return null;
 
   return (
@@ -196,6 +215,34 @@ export const ColorBrushSheet: React.FC<ColorBrushSheetProps> = ({
               </div>
             </div>
           )}
+        </div>
+
+
+        {/* Misturador de cores */}
+        <div className="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">Misturador de cores</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">Misture duas cores</span>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 p-2 text-xs text-slate-600 dark:text-slate-300">
+              <input aria-label="Primeira cor da mistura" type="color" value={mixColorA} onChange={(e) => setMixColorA(e.target.value.toUpperCase())} className="w-10 h-10 rounded-lg bg-transparent border-0" />
+              <span>Cor 1</span>
+            </label>
+            <label className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 p-2 text-xs text-slate-600 dark:text-slate-300">
+              <input aria-label="Segunda cor da mistura" type="color" value={mixColorB} onChange={(e) => setMixColorB(e.target.value.toUpperCase())} className="w-10 h-10 rounded-lg bg-transparent border-0" />
+              <span>Cor 2</span>
+            </label>
+          </div>
+          <div className="space-y-2">
+            <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400"><span>Proporção da cor 2</span><span>{mixRatio}%</span></div>
+            <input aria-label="Proporção da mistura" type="range" min={0} max={100} value={mixRatio} onChange={(e) => setMixRatio(Number(e.target.value))} className="w-full accent-blue-600" />
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="w-14 h-14 rounded-xl border border-slate-300 dark:border-slate-600 shrink-0" style={{ backgroundColor: mixedColor }} />
+            <div className="min-w-0 flex-1"><p className="text-xs text-slate-500 dark:text-slate-400">Resultado</p><p className="font-mono text-sm font-semibold text-slate-800 dark:text-slate-100">{mixedColor}</p></div>
+            <button type="button" onClick={() => onColorChange(mixedColor)} className="min-h-[44px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white">Usar cor</button>
+          </div>
         </div>
 
         {/* Fundo da Cena */}
