@@ -52,6 +52,22 @@ const animal = (id:string,name:string,description:string,kind:'cat'|'dog',fur:st
   ];
   return {id,name,description,category:'Animais',parts};
 };
+const robot = (): RiggedCharacterTemplate => {
+  const metal = '#91A4B8', glow = '#5EEAD4';
+  const parts: RiggedTemplatePart[] = [
+    {name:'Corpo robótico',x:104,y:132,width:92,height:112,color:'#64748B',shape:'capsule',art:'robotBody',accent:glow,pivot:[.5,.12],joints:[{name:'Pescoço',kind:'joint',point:[.5,.08]},{name:'Ombro esquerdo',kind:'joint',point:[.08,.2]},{name:'Ombro direito',kind:'joint',point:[.92,.2]},{name:'Quadril esquerdo',kind:'joint',point:[.25,.92]},{name:'Quadril direito',kind:'joint',point:[.75,.92]}]},
+    {name:'Cabeça robótica',x:116,y:34,width:68,height:72,color:metal,shape:'head',art:'robotHead',accent:glow,pivot:[.5,.9],parent:'Corpo robótico',parentJoint:'Pescoço'},
+    {name:'Braço esquerdo',x:48,y:150,width:62,height:34,color:metal,shape:'capsule',art:'robotLimb',accent:glow,pivot:[.9,.5],parent:'Corpo robótico',parentJoint:'Ombro esquerdo',joints:[{name:'Cotovelo',kind:'joint',point:[.08,.5]}]},
+    {name:'Antebraço esquerdo',x:10,y:183,width:58,height:30,color:metal,shape:'capsule',art:'robotLimb',accent:glow,pivot:[.92,.5],parent:'Braço esquerdo',parentJoint:'Cotovelo'},
+    {name:'Braço direito',x:190,y:150,width:62,height:34,color:metal,shape:'capsule',art:'robotLimb',accent:glow,pivot:[.1,.5],parent:'Corpo robótico',parentJoint:'Ombro direito',joints:[{name:'Cotovelo',kind:'joint',point:[.92,.5]}]},
+    {name:'Antebraço direito',x:232,y:183,width:58,height:30,color:metal,shape:'capsule',art:'robotLimb',accent:glow,pivot:[.08,.5],parent:'Braço direito',parentJoint:'Cotovelo'},
+    {name:'Coxa esquerda',x:108,y:232,width:38,height:82,color:metal,shape:'capsule',art:'robotLimb',accent:glow,pivot:[.5,.08],parent:'Corpo robótico',parentJoint:'Quadril esquerdo',joints:[{name:'Joelho',kind:'joint',point:[.5,.92]}]},
+    {name:'Canela esquerda',x:108,y:305,width:32,height:72,color:metal,shape:'capsule',art:'robotLimb',accent:glow,pivot:[.5,.08],parent:'Coxa esquerda',parentJoint:'Joelho'},
+    {name:'Coxa direita',x:154,y:232,width:38,height:82,color:metal,shape:'capsule',art:'robotLimb',accent:glow,pivot:[.5,.08],parent:'Corpo robótico',parentJoint:'Quadril direito',joints:[{name:'Joelho',kind:'joint',point:[.5,.92]}]},
+    {name:'Canela direita',x:160,y:305,width:32,height:72,color:metal,shape:'capsule',art:'robotLimb',accent:glow,pivot:[.5,.08],parent:'Coxa direita',parentJoint:'Joelho'},
+  ];
+  return {id:'robot-lumi',name:'Lumi — robô',description:'Robô simpático com braços, pernas e cabeça articulados.',category:'Fantasia',parts};
+};
 export const RIGGED_CHARACTER_TEMPLATES: RiggedCharacterTemplate[] = [
   robot(),
   human('basic-human','Humano básico','Modelo humano articulado de referência.','Pessoas',{skin:'#F2C6A0',hair:'#49352A',shirt:'#F59E0B',accent:'#FDE68A',pants:'#2563EB',shoes:'#334155'}),
