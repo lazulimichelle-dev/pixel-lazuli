@@ -356,9 +356,9 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-[#0A0F1F] dark:text-slate-100 pb-20 md:pb-8 transition-colors">
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-[#070B16] dark:text-slate-100 pb-20 md:pb-8 transition-colors">
       {/* Top Bar Contract: Brand wordmark — 4 nav links — 1 primary CTA */}
-      <header className="sticky top-0 z-30 h-14 bg-white/90 dark:bg-[#0B1124]/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/90">
+      <header className="sticky top-0 z-30 h-14 bg-white/90 dark:bg-[#0D1426]/95 backdrop-blur-md border-b border-slate-200 dark:border-[#263653]">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
           <button
             type="button"
@@ -419,7 +419,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSection('marketplace')}
-              className="whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors"
+              className={`whitespace-nowrap shrink-0 py-2 px-3 rounded-full border-b-2 transition-all ${section === 'marketplace' ? 'border-blue-400 bg-blue-500/10 text-white shadow-[0_0_22px_rgba(59,130,246,0.16)]' : 'border-transparent text-slate-400 hover:text-white hover:bg-white/5'}`}
             >Lazúli Market</button>
           </nav>
 
@@ -429,7 +429,7 @@ export default function App() {
               setNewModalCategory('animation');
               setNewModalOpen(true);
             }}
-            className="min-h-[40px] px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:brightness-110 active:scale-[0.98] shadow-lg shadow-blue-950/30 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Novo Projeto</span>
@@ -753,7 +753,7 @@ export default function App() {
               }`}
             >
               <Icon className="w-5 h-5" />
-              <span className="text-[11px] font-medium tracking-tight">{item.label}</span>
+              <span className="text-[10px] sm:text-[11px] font-semibold tracking-tight leading-none">{item.label}</span>
             </button>
           );
         })}
