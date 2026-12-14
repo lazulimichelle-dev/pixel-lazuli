@@ -111,6 +111,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const snapshotBeforeStrokeRef = useRef<ImageData | null>(null);
     const dragElementRef = useRef<{ pointerId: number; id: string; lastX: number; lastY: number } | null>(null);
     const elementPinchStartRef = useRef<{ id: string; dist: number; midX: number; midY: number; x: number; y: number; width: number; height: number; rotation: number; angle: number } | null>(null);
+    const rigDragRef = useRef<{ pointerId: number; id: string; pivotX: number; pivotY: number; startAngle: number; startRotation: number } | null>(null);
 
     const emitHistoryFlags = useCallback(() => {
       onHistoryStateChange(
@@ -476,6 +477,33 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
       const pt = clientToCanvasPoint(e.clientX, e.clientY, pressure);
 
+      if (tool === 'rig') {
+        const target = sceneElements.find((item) => item.id === selectedElementId && item.visible && !item.locked);
+        if (!target) {
+          const hit = [...sceneElements].reverse().find((item) => item.visible && pt.x >= item.x && pt.x <= item.x + item.width && pt.y >= item.y && pt.y <= item.y + item.height);
+          onSelectElement?.(hit?.id || null);
+          return;
+        }
+        const pivotX = target.pivotX ?? 0.5;
+        const pivotY = target.pivotY ?? 0.5;
+        const activePivot = {
+          x: target.x + pivotX * target.width,
+          y: target.y + pivotY * target.height,
+        };
+        const rect = canvas.getBoundingClientRect();
+        const hitRadius = Math.max(22 * (width / rect.width), 22 * (height / rect.height));
+        if (Math.hypot(pt.x - activePivot.x, pt.y - activePivot.y) > hitRadius) return;
+        rigDragRef.current = {
+          pointerId: e.pointerId,
+          id: target.id,
+          pivotX: activePivot.x,
+          pivotY: activePivot.y,
+          startAngle: Math.atan2(pt.y - activePivot.y, pt.x - activePivot.x),
+          startRotation: target.rotation,
+        };
+        return;
+      }
+
       if (tool === 'select') {
         const hit = [...sceneElements].reverse().find((item) =>
           item.visible && pt.x >= item.x && pt.x <= item.x + item.width && pt.y >= item.y && pt.y <= item.y + item.height
@@ -558,6 +586,21 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         return;
       }
 
+      if (rigDragRef.current?.pointerId === e.pointerId) {
+        const drag = rigDragRef.current;
+        const pt = clientToCanvasPoint(e.clientX, e.clientY, 0.5);
+        const angle = Math.atan2(pt.y - drag.pivotY, pt.x - drag.pivotX);
+        const delta = ((angle - drag.startAngle) * 180) / Math.PI;
+        onTransformElement?.(drag.id, {
+          ...(() => {
+            const item = sceneElements.find((element) => element.id === drag.id);
+            return item ? { x: item.x, y: item.y, width: item.width, height: item.height } : { x: 0, y: 0, width: 1, height: 1 };
+          })(),
+          rotation: drag.startRotation + delta,
+        });
+        return;
+      }
+
       if (dragElementRef.current?.pointerId === e.pointerId) {
         const pt = clientToCanvasPoint(e.clientX, e.clientY, 0.5);
         const drag = dragElementRef.current;
@@ -605,6 +648,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
 
     const finishPointer = (e: React.PointerEvent<HTMLDivElement>) => {
       pointersRef.current.delete(e.pointerId);
+      if (rigDragRef.current?.pointerId === e.pointerId) rigDragRef.current = null;
       if (pointersRef.current.size < 2) {
         pinchStartRef.current = null;
         elementPinchStartRef.current = null;
@@ -652,6 +696,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       pointersRef.current.clear();
       pinchStartRef.current = null;
       elementPinchStartRef.current = null;
+      rigDragRef.current = null;
       dragElementRef.current = null;
       isDrawingRef.current = false;
       isPanningRef.current = false;
@@ -745,9 +790,23 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             />
           ))}
 
-          {sceneElements.filter((item) => item.id === selectedElementId && item.visible).flatMap((item) => (item.rigPoints || []).map((point) => (
-            <div key={point.id} title={point.name + ' · ' + point.kind} className="pointer-events-none absolute z-10 flex items-center justify-center rounded-full border-2 border-white shadow-lg" style={{ left: item.x + point.x * item.width, top: item.y + point.y * item.height, width: 14, height: 14, transform: 'translate(-50%, -50%)', backgroundColor: point.kind === 'fixed' ? '#F59E0B' : point.kind === 'joint' ? '#8B5CF6' : '#10B981' }} />
-          )))}
+          {sceneElements.filter((item) => item.id === selectedElementId && item.visible).map((item) => {
+            const px = item.pivotX ?? 0.5;
+            const py = item.pivotY ?? 0.5;
+            const ox = item.x + px * item.width;
+            const oy = item.y + py * item.height;
+            return <div key={item.id + '-pivot'} title="Pivô de rotação" className="pointer-events-none absolute z-10 h-4 w-4 rounded-full border-2 border-white bg-amber-500 shadow-lg" style={{ left: ox, top: oy, transform: 'translate(-50%, -50%)' }} />;
+          })}
+          {sceneElements.filter((item) => item.id === selectedElementId && item.visible).flatMap((item) => (item.rigPoints || []).map((point) => {
+            const px = item.pivotX ?? 0.5;
+            const py = item.pivotY ?? 0.5;
+            const ox = item.x + px * item.width;
+            const oy = item.y + py * item.height;
+            const dx = (point.x - px) * item.width;
+            const dy = (point.y - py) * item.height;
+            const angle = (item.rotation * Math.PI) / 180;
+            return <div key={point.id} title={point.name + ' · ' + point.kind} className="pointer-events-none absolute z-10 flex items-center justify-center rounded-full border-2 border-white shadow-lg" style={{ left: ox + dx * Math.cos(angle) - dy * Math.sin(angle), top: oy + dx * Math.sin(angle) + dy * Math.cos(angle), width: 16, height: 16, transform: 'translate(-50%, -50%)', backgroundColor: point.kind === 'fixed' ? '#F59E0B' : point.kind === 'joint' ? '#8B5CF6' : '#10B981' }} />;
+          }))}
           {/* Onion Skin: Previous Frame (subtle sky-blue tint) */}
           {onionSkinEnabled && !isPlaying && prevFrameImageDataUrl && (
             <img

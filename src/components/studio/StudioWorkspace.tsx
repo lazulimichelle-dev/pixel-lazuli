@@ -12,6 +12,7 @@ import {
   Eraser,
   Eye,
   Film,
+  GitFork,
   Hand,
   Layers,
   Maximize2,
@@ -78,6 +79,7 @@ const TOOL_ITEMS: { id: DrawingTool; label: string; icon: React.ComponentType<{ 
   { id: 'triangle', label: 'Triângulo', icon: Triangle },
   { id: 'eyedropper', label: 'Conta-gotas', icon: Pipette },
   { id: 'pan', label: 'Mover Tela', icon: Hand },
+  { id: 'rig', label: 'Modo Articular', icon: GitFork },
 ];
 
 export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
@@ -387,6 +389,109 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     persistDraft({ ...draft, scenes: nextScenes }, immediate);
   };
 
+  const getElementWorldPoint = (element: SceneElement, pointId?: string) => {
+    const point = element.rigPoints?.find((item) => item.id === pointId);
+    const px = element.pivotX ?? 0.5;
+    const py = element.pivotY ?? 0.5;
+    const pointX = point?.x ?? px;
+    const pointY = point?.y ?? py;
+    const originX = element.x + px * element.width;
+    const originY = element.y + py * element.height;
+    const localX = (pointX - px) * element.width;
+    const localY = (pointY - py) * element.height;
+    const angle = (element.rotation * Math.PI) / 180;
+    return {
+      x: originX + localX * Math.cos(angle) - localY * Math.sin(angle),
+      y: originY + localX * Math.sin(angle) + localY * Math.cos(angle),
+    };
+  };
+
+  // Move/rotate a parent while keeping each child pivot attached to a chosen
+  // joint on that parent. Descendants follow recursively (shoulder -> arm -> forearm -> hand).
+  const transformElementWithChildren = (id: string, patch: Partial<SceneElement>) => {
+    const root = sceneElements.find((element) => element.id === id);
+    if (!root) return;
+    const nextById = new Map<string, SceneElement>();
+    const updatedRoot = { ...root, ...patch };
+    nextById.set(id, updatedRoot);
+    const deltaAngle = ((updatedRoot.rotation - root.rotation) * Math.PI) / 180;
+
+    const carryChildren = (oldParent: SceneElement, newParent: SceneElement, angle: number, depth: number) => {
+      if (depth > sceneElements.length) return;
+      sceneElements.filter((element) => element.parentId === oldParent.id).forEach((child) => {
+        const oldAttachment = getElementWorldPoint(oldParent, child.parentJointId);
+        const newAttachment = getElementWorldPoint(newParent, child.parentJointId);
+        const childPivotX = child.pivotX ?? 0.5;
+        const childPivotY = child.pivotY ?? 0.5;
+        const movedChild: SceneElement = {
+          ...child,
+          x: newAttachment.x - childPivotX * child.width,
+          y: newAttachment.y - childPivotY * child.height,
+          rotation: child.rotation + (angle * 180) / Math.PI,
+        };
+        nextById.set(child.id, movedChild);
+        carryChildren(child, movedChild, angle, depth + 1);
+      });
+    };
+    carryChildren(root, updatedRoot, deltaAngle, 0);
+
+    const nextElements = sceneElements.map((element) => nextById.get(element.id) || element);
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({ ...frame, elements: nextElements })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, false);
+  };
+
+  const setSelectedElementParent = (parentId: string) => {
+    if (!selectedElement) return;
+    if (!parentId) {
+      updateSceneElement(selectedElement.id, { parentId: undefined, parentJointId: undefined }, true);
+      showToast('Ligação removida. A camada voltou a ser independente.');
+      return;
+    }
+    if (parentId === selectedElement.id) {
+      showToast('Uma camada não pode ser filha dela mesma.');
+      return;
+    }
+    let cursor = sceneElements.find((element) => element.id === parentId);
+    while (cursor) {
+      if (cursor.id === selectedElement.id) {
+        showToast('Essa ligação criaria um ciclo. Escolha outra camada.');
+        return;
+      }
+      cursor = sceneElements.find((element) => element.id === cursor?.parentId);
+    }
+    const parent = sceneElements.find((element) => element.id === parentId);
+    if (!parent) return;
+    const firstJoint = parent.rigPoints?.find((point) => point.kind !== 'deform');
+    const attachment = getElementWorldPoint(parent, firstJoint?.id);
+    const childPivotX = selectedElement.pivotX ?? 0.5;
+    const childPivotY = selectedElement.pivotY ?? 0.5;
+    updateSceneElement(selectedElement.id, {
+      parentId,
+      parentJointId: firstJoint?.id,
+      x: attachment.x - childPivotX * selectedElement.width,
+      y: attachment.y - childPivotY * selectedElement.height,
+    }, true);
+    showToast('Parte conectada ao ponto principal. Ela acompanhará a articulação.');
+  };
+
+  const setSelectedElementParentJoint = (pointId: string) => {
+    if (!selectedElement?.parentId) return;
+    const parent = sceneElements.find((element) => element.id === selectedElement.parentId);
+    if (!parent) return;
+    const attachment = getElementWorldPoint(parent, pointId || undefined);
+    const childPivotX = selectedElement.pivotX ?? 0.5;
+    const childPivotY = selectedElement.pivotY ?? 0.5;
+    updateSceneElement(selectedElement.id, {
+      parentJointId: pointId || undefined,
+      x: attachment.x - childPivotX * selectedElement.width,
+      y: attachment.y - childPivotY * selectedElement.height,
+    }, true);
+    showToast(pointId ? 'Parte presa à articulação escolhida.' : 'Parte presa ao pivô principal.');
+  };
+
   const addRigPoint = () => {
     if (!selectedElement) { showToast('Selecione uma camada primeiro.'); return; }
     const point: RigPoint = { id: createId('rig'), name: rigPointDraft.name.trim() || 'Ponto', kind: rigPointDraft.kind, x: Math.max(0, Math.min(100, rigPointDraft.x)) / 100, y: Math.max(0, Math.min(100, rigPointDraft.y)) / 100 };
@@ -396,7 +501,21 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const setRigPointAsPivot = (point: RigPoint) => {
     if (!selectedElement) return;
-    updateSceneElement(selectedElement.id, { pivotX: point.x, pivotY: point.y }, true);
+    // Changing a CSS rotation origin normally makes an already-rotated layer jump.
+    // Compensate its translation so the artwork keeps the same visible pose.
+    const oldX = selectedElement.pivotX ?? 0.5;
+    const oldY = selectedElement.pivotY ?? 0.5;
+    const deltaX = (oldX - point.x) * selectedElement.width;
+    const deltaY = (oldY - point.y) * selectedElement.height;
+    const radians = (selectedElement.rotation * Math.PI) / 180;
+    const rotatedX = deltaX * Math.cos(radians) - deltaY * Math.sin(radians);
+    const rotatedY = deltaX * Math.sin(radians) + deltaY * Math.cos(radians);
+    updateSceneElement(selectedElement.id, {
+      x: selectedElement.x + deltaX - rotatedX,
+      y: selectedElement.y + deltaY - rotatedY,
+      pivotX: point.x,
+      pivotY: point.y,
+    }, true);
     showToast('Pivô definido: ' + point.name);
   };
 
@@ -449,14 +568,16 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   };
 
   const removeSceneElement = (id: string) => {
+    const nextElements = sceneElements
+      .filter((element) => element.id !== id)
+      .map((element) => element.parentId === id ? { ...element, parentId: undefined, parentJointId: undefined } : element);
     const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
       ...scene,
-      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
-        ...frame, elements: (frame.elements || []).filter((element) => element.id !== id),
-      })),
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({ ...frame, elements: nextElements })),
     }));
     persistDraft({ ...draft, scenes: nextScenes }, true);
-    showToast('Camada removida');
+    if (selectedElementId === id) setSelectedElementId(null);
+    showToast('Camada removida. As partes filhas foram liberadas.');
   };
 
   const handleExportPng = async (includeBg: boolean) => {
@@ -722,9 +843,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               onSelectElement={setSelectedElementId}
               onMoveElement={(id, dx, dy) => {
                 const item = sceneElements.find((element) => element.id === id);
-                if (item) updateSceneElement(id, { x: Math.max(0, Math.min(draft.width - item.width, item.x + dx)), y: Math.max(0, Math.min(draft.height - item.height, item.y + dy)) }, false);
+                if (item) transformElementWithChildren(id, { x: item.x + dx, y: item.y + dy });
               }}
-              onTransformElement={(id, patch) => updateSceneElement(id, patch, false)}
+              onTransformElement={(id, patch) => transformElementWithChildren(id, patch)}
               stabilizer={stabilizer}
               prevFrameImageDataUrl={prevFrame?.imageDataUrl}
               nextFrameImageDataUrl={nextFrame?.imageDataUrl}
@@ -795,7 +916,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                       </div>
                       <div className="mt-3 border-t border-slate-800 pt-3 space-y-2">
                         <p className="text-xs font-semibold text-slate-200">Pontos móveis e fixos</p>
-                        <p className="text-[10px] text-slate-400">Defina a posição dentro da camada. Um ponto fixo pode ser usado como pivô de rotação.</p>
+                        <p className="text-[10px] text-slate-400">Crie pontos no ombro, cotovelo ou outro local. Toque em “Usar pivô” no ponto desejado; depois escolha Modo Articular e arraste o ponto laranja.</p>
                         <label className="block text-[10px] text-slate-400">Nome<input value={rigPointDraft.name} onChange={(e)=>setRigPointDraft(v=>({...v,name:e.target.value}))} className="mt-1 w-full rounded bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white"/></label>
                         <div className="grid grid-cols-3 gap-1">
                           <label className="text-[10px] text-slate-400">Tipo<select value={rigPointDraft.kind} onChange={(e)=>setRigPointDraft(v=>({...v,kind:e.target.value as RigPoint['kind']}))} className="mt-1 w-full rounded bg-slate-900 border border-slate-700 px-1 py-1.5 text-xs text-white"><option value="fixed">Fixo</option><option value="joint">Articulação</option><option value="deform">Deformação</option></select></label>
@@ -804,6 +925,25 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                         </div>
                         <button type="button" disabled={selectedElement.locked} onClick={addRigPoint} className="w-full min-h-9 rounded-lg bg-violet-600/20 border border-violet-500/40 text-xs font-semibold text-violet-200 disabled:opacity-40">Adicionar ponto</button>
                         {(selectedElement.rigPoints || []).map((point) => <div key={point.id} className="flex items-center gap-1 text-[10px] text-slate-300"><span className="flex-1 truncate">{point.name} · {point.kind==='fixed'?'fixo':point.kind==='joint'?'articulação':'deformação'}</span><button type="button" onClick={()=>setRigPointAsPivot(point)} className="rounded bg-slate-800 px-2 py-1">Usar pivô</button><button type="button" onClick={()=>updateSceneElement(selectedElement.id,{rigPoints:(selectedElement.rigPoints||[]).filter(p=>p.id!==point.id)})} className="text-rose-300 px-1">×</button></div>)}
+                        <div className="mt-3 border-t border-slate-800 pt-3 space-y-2">
+                          <p className="text-xs font-semibold text-slate-200">Conectar partes do personagem</p>
+                          <p className="text-[10px] text-slate-400">Escolha o elemento principal. Ao mover ou girar o principal no quadro atual, esta parte acompanha o movimento. Isso também funciona com objetos e elementos do cenário.</p>
+                          <select aria-label="Elemento principal" value={selectedElement.parentId || ''} onChange={(event) => setSelectedElementParent(event.target.value)} disabled={selectedElement.locked} className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-2 text-xs text-white">
+                            <option value="">Sem elemento principal (independente)</option>
+                            {sceneElements.filter((element) => element.id !== selectedElement.id).map((element) => <option key={element.id} value={element.id}>{element.name}</option>)}
+                          </select>
+                          {selectedElement.parentId && (
+                            <>
+                              <label className="block text-[10px] text-slate-400">Articulação de conexão no elemento principal
+                                <select aria-label="Articulação de conexão" value={selectedElement.parentJointId || ''} onChange={(event) => setSelectedElementParentJoint(event.target.value)} className="mt-1 w-full rounded bg-slate-900 border border-slate-700 px-2 py-2 text-xs text-white">
+                                  <option value="">Pivô principal</option>
+                                  {(sceneElements.find((element) => element.id === selectedElement.parentId)?.rigPoints || []).filter((point) => point.kind !== 'deform').map((point) => <option key={point.id} value={point.id}>{point.name}</option>)}
+                                </select>
+                              </label>
+                              <p className="text-[10px] text-emerald-300">O pivô desta parte fica preso à articulação escolhida. Ao girar o elemento principal, esta parte acompanha o ponto de conexão.</p>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
                   )}
@@ -824,6 +964,12 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               <label className="block text-[10px] font-semibold text-slate-300">Estabilizador de linha: {stabilizer}%</label>
               <input type="range" min={0} max={100} step={5} value={stabilizer} onChange={(event) => setStabilizer(Number(event.target.value))} className="w-36 accent-blue-500" />
             </div>
+
+            {tool === 'rig' && (
+              <div className="absolute bottom-16 left-1/2 z-20 -translate-x-1/2 max-w-[90%] rounded-xl border border-violet-400/40 bg-[#17112D]/95 px-3 py-2 text-center text-[11px] text-violet-100 shadow-xl">
+                Modo Articular: selecione uma parte, escolha “Usar pivô” no ponto desejado e arraste o ponto laranja para girar só essa parte.
+              </div>
+            )}
 
             {/* Floating Mobile Zoom & View Controls */}
             <div className="sm:hidden absolute top-3 right-3 flex items-center gap-1 bg-[#0D1428]/90 backdrop-blur-md border border-slate-800 rounded-xl p-1">
@@ -1282,9 +1428,28 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               <img
                 src={activeFrame.imageDataUrl}
                 alt={activeFrame.name}
-                className="w-full h-full object-contain"
+                className="absolute inset-0 w-full h-full object-contain"
               />
             )}
+            {(activeFrame.elements || []).filter((element) => element.visible).map((element) => (
+              <img
+                key={element.id}
+                src={element.imageDataUrl}
+                alt={element.name}
+                draggable={false}
+                className="pointer-events-none absolute"
+                style={{
+                  left: `${(element.x / draft.width) * 100}%`,
+                  top: `${(element.y / draft.height) * 100}%`,
+                  width: `${(element.width / draft.width) * 100}%`,
+                  height: `${(element.height / draft.height) * 100}%`,
+                  opacity: element.opacity,
+                  transform: `rotate(${element.rotation}deg)`,
+                  transformOrigin: `${(element.pivotX ?? 0.5) * 100}% ${(element.pivotY ?? 0.5) * 100}%`,
+                  objectFit: 'contain',
+                }}
+              />
+            ))}
           </div>
           <div
             className="flex items-center gap-3 bg-[#111930] border border-slate-800 rounded-2xl px-4 py-2.5"

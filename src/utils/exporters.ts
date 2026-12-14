@@ -12,9 +12,11 @@ async function drawFrameComposition(ctx: CanvasRenderingContext2D, frame: Animat
       const image = await loadImage(element.imageDataUrl);
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, element.opacity));
-      ctx.translate((element.x + element.width / 2) * scaleX, (element.y + element.height / 2) * scaleY);
+      const pivotX = element.pivotX ?? 0.5;
+      const pivotY = element.pivotY ?? 0.5;
+      ctx.translate((element.x + pivotX * element.width) * scaleX, (element.y + pivotY * element.height) * scaleY);
       ctx.rotate((element.rotation * Math.PI) / 180);
-      ctx.drawImage(image, (-element.width / 2) * scaleX, (-element.height / 2) * scaleY, element.width * scaleX, element.height * scaleY);
+      ctx.drawImage(image, (-pivotX * element.width) * scaleX, (-pivotY * element.height) * scaleY, element.width * scaleX, element.height * scaleY);
       ctx.restore();
     } catch { /* skip invalid asset */ }
   }
@@ -72,9 +74,11 @@ export async function exportFrameAsPng(
     const image = await loadImage(element.imageDataUrl);
     ctx.save();
     ctx.globalAlpha = element.opacity;
-    ctx.translate(element.x + element.width / 2, element.y + element.height / 2);
+    const pivotX = element.pivotX ?? 0.5;
+    const pivotY = element.pivotY ?? 0.5;
+    ctx.translate(element.x + pivotX * element.width, element.y + pivotY * element.height);
     ctx.rotate((element.rotation * Math.PI) / 180);
-    ctx.drawImage(image, -element.width / 2, -element.height / 2, element.width, element.height);
+    ctx.drawImage(image, -pivotX * element.width, -pivotY * element.height, element.width, element.height);
     ctx.restore();
   }
 

@@ -18,7 +18,8 @@ export type DrawingTool =
   | 'circle'
   | 'triangle'
   | 'eyedropper'
-  | 'pan';
+  | 'pan'
+  | 'rig';
 
 export interface CanvasLayerData {
   id: string;
@@ -49,6 +50,10 @@ export interface SceneElement {
   opacity: number;
   visible: boolean;
   locked: boolean;
+  /** Optional parent layer; children follow the parent's translation and rotation. */
+  parentId?: string;
+  /** Joint marker on the parent layer where this part is attached. */
+  parentJointId?: string;
   pivotX?: number;
   pivotY?: number;
   rigPoints?: RigPoint[];
