@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { DrawingTool } from '../../types/studio';
+import { DrawingTool, SceneElement } from '../../types/studio';
 import { floodFillImageData, loadImage, rgbToHex } from '../../utils/canvasHelpers';
 
 export interface DrawingCanvasHandle {
@@ -14,6 +14,7 @@ export interface DrawingCanvasHandle {
 interface DrawingCanvasProps {
   frameId: string;
   frameImageDataUrl: string;
+  sceneElements?: SceneElement[];
   prevFrameImageDataUrl?: string;
   nextFrameImageDataUrl?: string;
   onionSkinEnabled: boolean;
@@ -46,6 +47,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     {
       frameId,
       frameImageDataUrl,
+      sceneElements = [],
       prevFrameImageDataUrl,
       nextFrameImageDataUrl,
       onionSkinEnabled,
@@ -645,6 +647,28 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             className={`absolute inset-0 ${backgroundColor === 'transparent' ? 'canvas-checkerboard' : ''}`}
             style={backgroundColor !== 'transparent' ? { backgroundColor } : undefined}
           />
+
+          {/* Independent scene elements: ordered from back to front. */}
+          {sceneElements.filter((item) => item.visible).map((item) => (
+            <img
+              key={item.id}
+              src={item.imageDataUrl}
+              alt={item.name}
+              draggable={false}
+              className="pointer-events-none absolute"
+              style={{
+                left: item.x,
+                top: item.y,
+                width: item.width,
+                height: item.height,
+                opacity: item.opacity,
+                transform: `rotate(${item.rotation}deg)`,
+                transformOrigin: 'center center',
+                zIndex: 2,
+                objectFit: 'contain',
+              }}
+            />
+          ))}
 
           {/* Onion Skin: Previous Frame (subtle sky-blue tint) */}
           {onionSkinEnabled && !isPlaying && prevFrameImageDataUrl && (
