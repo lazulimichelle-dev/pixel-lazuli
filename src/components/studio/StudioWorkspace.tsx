@@ -683,6 +683,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 const item = sceneElements.find((element) => element.id === id);
                 if (item) updateSceneElement(id, { x: Math.max(0, Math.min(draft.width - item.width, item.x + dx)), y: Math.max(0, Math.min(draft.height - item.height, item.y + dy)) }, false);
               }}
+              onTransformElement={(id, patch) => updateSceneElement(id, patch, false)}
               stabilizer={stabilizer}
               prevFrameImageDataUrl={prevFrame?.imageDataUrl}
               nextFrameImageDataUrl={nextFrame?.imageDataUrl}
