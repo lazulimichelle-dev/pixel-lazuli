@@ -3,7 +3,7 @@ import { SceneElement, RigPoint } from '../types/studio';
 export interface RiggedTemplatePart {
   name: string; x: number; y: number; width: number; height: number;
   color: string; shape: 'ellipse' | 'capsule' | 'head' | 'foot';
-  art?: 'skin' | 'hair' | 'shirt' | 'dress' | 'pants' | 'shorts' | 'shoe' | 'hand' | 'catHead' | 'dogHead' | 'animalBody' | 'ear' | 'tail' | 'robotHead' | 'robotBody' | 'robotLimb';
+  art?: 'skin' | 'hair' | 'shirt' | 'dress' | 'pants' | 'shorts' | 'shoe' | 'hand' | 'catHead' | 'dogHead' | 'animalBody' | 'ear' | 'tail' | 'robotHead' | 'robotBody' | 'robotLimb' | 'fringe';
   accent?: string; parent?: string; parentJoint?: string; pivot: [number, number];
   joints?: Array<{ name: string; kind: RigPoint['kind']; point: [number, number] }>;
 }
@@ -18,7 +18,7 @@ const human = (id: string, name: string, description: string, category: RiggedCh
     {name:'Cabelo traseiro',x:105,y:20,width:90,height:104,color:hair,shape:'head',art:'hair',accent, pivot:[.5,.85]},
     {name:'Tronco',x:104,y:126,width:92,height:112,color:shirt,shape:'capsule',art:'shirt',accent,pivot:[.5,.12],joints:[{name:'Pescoço',kind:'joint',point:[.5,.08]},{name:'Ombro esquerdo',kind:'joint',point:[.08,.2]},{name:'Ombro direito',kind:'joint',point:[.92,.2]},{name:'Quadril esquerdo',kind:'joint',point:[.25,.92]},{name:'Quadril direito',kind:'joint',point:[.75,.92]}]},
     {name:'Cabeça',x:116,y:28,width:68,height:76,color:skin,shape:'head',art:'skin',accent,pivot:[.5,.88],parent:'Tronco',parentJoint:'Pescoço',joints:[{name:'Pescoço',kind:'joint',point:[.5,.92]}]},
-    {name:'Cabelo frontal',x:108,y:22,width:84,height:50,color:hair,shape:'head',art:'hair',accent,pivot:[.5,.8],parent:'Cabeça',parentJoint:'Pescoço'},
+    {name:'Franja',x:108,y:24,width:84,height:32,color:hair,shape:'head',art:'fringe',accent,pivot:[.5,.8],parent:'Cabeça',parentJoint:'Pescoço'},
     {name:'Braço superior esquerdo',x:48,y:145,width:62,height:34,color:skin,shape:'capsule',art:'skin',accent,pivot:[.9,.5],parent:'Tronco',parentJoint:'Ombro esquerdo',joints:[{name:'Cotovelo',kind:'joint',point:[.08,.5]}]},
     {name:'Antebraço esquerdo',x:10,y:178,width:58,height:30,color:skin,shape:'capsule',art:'skin',accent,pivot:[.92,.5],parent:'Braço superior esquerdo',parentJoint:'Cotovelo',joints:[{name:'Pulso',kind:'joint',point:[.08,.5]}]},
     {name:'Mão esquerda',x:0,y:205,width:30,height:28,color:skin,shape:'ellipse',art:'hand',accent,pivot:[.75,.5],parent:'Antebraço esquerdo',parentJoint:'Pulso'},
@@ -53,6 +53,7 @@ const animal = (id:string,name:string,description:string,kind:'cat'|'dog',fur:st
   return {id,name,description,category:'Animais',parts};
 };
 export const RIGGED_CHARACTER_TEMPLATES: RiggedCharacterTemplate[] = [
+  human('basic-human','Humano básico','Modelo humano articulado de referência.','Pessoas',{skin:'#F2C6A0',hair:'#49352A',shirt:'#F59E0B',accent:'#FDE68A',pants:'#2563EB',shoes:'#334155'}),
   human('girl-curly','Lia — menina cacheada','Menina com cabelo cacheado, camiseta coral e calça azul.','Pessoas',{skin:'#B97853',hair:'#38251F',shirt:'#F06D72',accent:'#FFD166',pants:'#4169A1',shoes:'#F7F1E8',hairStyle:'curly'}),
   human('boy-blue','Theo — menino','Menino de cabelo curto, camiseta azul e calça mostarda.','Pessoas',{skin:'#E4B58F',hair:'#49352A',shirt:'#3B82C4',accent:'#FDE68A',pants:'#D69B36',shoes:'#334155'}),
   human('girl-purple','Maya — menina','Menina de cabelo longo, vestido lilás e sapatos claros.','Pessoas',{skin:'#F0C6A4',hair:'#5B342D',shirt:'#A78BFA',accent:'#FBCFE8',pants:'#8B5CF6',shoes:'#FFF1F2',hairStyle:'long'}),
@@ -67,6 +68,7 @@ export const getRiggedTemplatePreview = (template: RiggedCharacterTemplate): str
 const partSvgBody = (part: RiggedTemplatePart): string => {
   const {width:w,height:h,color:c,accent:a='#FFFFFF',art='skin'} = part;
   const outline = '#3B2B2A';
+  if (art === 'fringe') return `<path d="M 2 ${h*.72} Q ${w*.12} 0 ${w*.5} ${h*.18} Q ${w*.78} 0 ${w-2} ${h*.7} Q ${w*.72} ${h*.48} ${w*.5} ${h*.56} Q ${w*.22} ${h*.45} 2 ${h*.72}Z" fill="${c}" stroke="${outline}" stroke-width="3"/>`;
   if (art === 'hair') return `<path d="M ${w*.08} ${h*.78} Q ${w*.02} ${h*.12} ${w*.5} ${h*.05} Q ${w*.98} ${h*.12} ${w*.92} ${h*.78} L ${w*.82} ${h*.42} Q ${w*.5} ${h*.22} ${w*.18} ${h*.42} Z" fill="${c}" stroke="${outline}" stroke-width="3"/><path d="M ${w*.25} ${h*.2} Q ${w*.5} ${h*.02} ${w*.75} ${h*.2}" fill="none" stroke="${a}" stroke-width="3" stroke-linecap="round"/>`;
   if (art === 'skin') return part.shape === 'head'
     ? `<ellipse cx="${w/2}" cy="${h/2}" rx="${w*.47}" ry="${h*.48}" fill="${c}" stroke="${outline}" stroke-width="3"/><ellipse cx="${w*.35}" cy="${h*.49}" rx="3.2" ry="4" fill="#352522"/><ellipse cx="${w*.65}" cy="${h*.49}" rx="3.2" ry="4" fill="#352522"/><path d="M ${w*.39} ${h*.69} Q ${w*.5} ${h*.77} ${w*.61} ${h*.69}" fill="none" stroke="#A94F55" stroke-width="2.5" stroke-linecap="round"/><circle cx="${w*.22}" cy="${h*.62}" r="5" fill="#E98B83" opacity=".55"/><circle cx="${w*.78}" cy="${h*.62}" r="5" fill="#E98B83" opacity=".55"/>`
