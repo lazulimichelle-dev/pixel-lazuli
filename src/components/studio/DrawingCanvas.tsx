@@ -18,6 +18,7 @@ interface DrawingCanvasProps {
   selectedElementId?: string | null;
   onSelectElement?: (id: string | null) => void;
   onMoveElement?: (id: string, x: number, y: number) => void;
+  onTransformElement?: (id: string, patch: Pick<SceneElement, 'x' | 'y' | 'width' | 'height' | 'rotation'>) => void;
   prevFrameImageDataUrl?: string;
   nextFrameImageDataUrl?: string;
   onionSkinEnabled: boolean;
@@ -55,6 +56,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       selectedElementId = null,
       onSelectElement,
       onMoveElement,
+      onTransformElement,
       prevFrameImageDataUrl,
       nextFrameImageDataUrl,
       onionSkinEnabled,
@@ -108,6 +110,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const shapeStartRef = useRef<Point | null>(null);
     const snapshotBeforeStrokeRef = useRef<ImageData | null>(null);
     const dragElementRef = useRef<{ pointerId: number; id: string; lastX: number; lastY: number } | null>(null);
+    const elementPinchStartRef = useRef<{ id: string; dist: number; midX: number; midY: number; x: number; y: number; width: number; height: number; rotation: number; angle: number } | null>(null);
 
     const emitHistoryFlags = useCallback(() => {
       onHistoryStateChange(
@@ -417,7 +420,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       }
       pointersRef.current.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
 
-      // Two-finger pinch-to-zoom / pan
+      // Two fingers on a selected object transform that object, not the paper.
       if (pointersRef.current.size === 2) {
         // Cancel any single-finger accidental stroke start
         if (isDrawingRef.current && snapshotBeforeStrokeRef.current) {
@@ -427,10 +430,19 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           isDrawingRef.current = false;
           pointsRef.current = [];
         }
+        dragElementRef.current = null;
         const [p1, p2] = Array.from(pointersRef.current.values());
         const dist = Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
         const midX = (p1.clientX + p2.clientX) / 2;
         const midY = (p1.clientY + p2.clientY) / 2;
+        const selected = tool === 'select' ? sceneElements.find((item) => item.id === selectedElementId && item.visible && !item.locked) : undefined;
+        if (selected) {
+          const mid = clientToCanvasPoint(midX, midY, 0.5);
+          elementPinchStartRef.current = { id: selected.id, dist: Math.max(1, dist), midX: mid.x, midY: mid.y, x: selected.x, y: selected.y, width: selected.width, height: selected.height, rotation: selected.rotation, angle: Math.atan2(p2.clientY - p1.clientY, p2.clientX - p1.clientX) };
+          pinchStartRef.current = null;
+          return;
+        }
+        elementPinchStartRef.current = null;
         pinchStartRef.current = {
           dist: Math.max(1, dist),
           zoom,
@@ -514,6 +526,21 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         pointersRef.current.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
       }
 
+      // Pinch/rotate/translate the selected independent scene element.
+      if (pointersRef.current.size === 2 && elementPinchStartRef.current) {
+        const [p1, p2] = Array.from(pointersRef.current.values());
+        const start = elementPinchStartRef.current;
+        const dist = Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
+        const mid = clientToCanvasPoint((p1.clientX + p2.clientX) / 2, (p1.clientY + p2.clientY) / 2, 0.5);
+        const ratio = dist / start.dist;
+        const nextWidth = Math.max(20, Math.min(width * 3, start.width * ratio));
+        const nextHeight = Math.max(20, Math.min(height * 3, start.height * ratio));
+        const angle = Math.atan2(p2.clientY - p1.clientY, p2.clientX - p1.clientX);
+        const rotation = start.rotation + ((angle - start.angle) * 180) / Math.PI;
+        onTransformElement?.(start.id, { width: nextWidth, height: nextHeight, x: start.x + (mid.x - start.midX) - (nextWidth - start.width) / 2, y: start.y + (mid.y - start.midY) - (nextHeight - start.height) / 2, rotation });
+        return;
+      }
+
       // Two-finger pinch zoom & pan
       if (pointersRef.current.size === 2 && pinchStartRef.current) {
         const [p1, p2] = Array.from(pointersRef.current.values());
@@ -580,6 +607,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       pointersRef.current.delete(e.pointerId);
       if (pointersRef.current.size < 2) {
         pinchStartRef.current = null;
+        elementPinchStartRef.current = null;
       }
 
       if (dragElementRef.current?.pointerId === e.pointerId) {
@@ -623,6 +651,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       pointersRef.current.delete(e.pointerId);
       pointersRef.current.clear();
       pinchStartRef.current = null;
+      elementPinchStartRef.current = null;
       dragElementRef.current = null;
       isDrawingRef.current = false;
       isPanningRef.current = false;
