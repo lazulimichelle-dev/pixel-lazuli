@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "Pixel Lazúli — Estúdio de Animação 2D",
+  "short_name": "Pixel Lazúli",
+  "description": "Estúdio digital de desenho, personagens e animação 2D.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070B16",
+  "theme_color": "#0A0F1F",
+  "icons": [
+    { "src": "/icons/pixel-lazuli.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icons/pixel-lazuli-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
