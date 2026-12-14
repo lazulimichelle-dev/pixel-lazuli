@@ -56,6 +56,7 @@ import {
 import { DrawingCanvas, DrawingCanvasHandle } from './DrawingCanvas';
 import { ColorBrushSheet, StudioActionsSheet } from './StudioControlsModal';
 import { CreativeAssistantPanel } from './CreativeAssistantPanel';
+import { RIGGED_CHARACTER_TEMPLATES, createRiggedTemplateElements } from '../../utils/riggedCharacterTemplates';
 
 interface StudioWorkspaceProps {
   project: StudioProject;
@@ -376,6 +377,32 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const handleStampCharacter = async (imageDataUrl: string) => {
     await addSceneElement(imageDataUrl, 'Personagem do Market', 'character');
+  };
+
+  const handleInsertRiggedTemplate = (templateId: string) => {
+    const template = RIGGED_CHARACTER_TEMPLATES.find((item) => item.id === templateId);
+    if (!template) { showToast('Modelo não encontrado.'); return; }
+    const scale = Math.min((draft.width * 0.62) / 300, (draft.height * 0.72) / 420, 1.4);
+    const width = 300 * scale;
+    const height = 420 * scale;
+    const elements = createRiggedTemplateElements(
+      template,
+      scale,
+      Math.round((draft.width - width) / 2),
+      Math.round((draft.height - height) / 2),
+    );
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
+        ...frame,
+        elements: [...(frame.elements || []), ...elements],
+      })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+    setSelectedElementId(elements[0]?.id || null);
+    setLayersOpen(true);
+    setTool('rig');
+    showToast(`${template.name} inserido! As partes já estão conectadas. Selecione uma parte para testar.`);
   };
 
   const updateSceneElement = (id: string, patch: Partial<SceneElement>, immediate = true) => {
@@ -1366,6 +1393,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         onImportImageFile={handleImportFile}
         availableCharacters={availableCharacters}
         onStampCharacter={handleStampCharacter}
+        onInsertRiggedTemplate={handleInsertRiggedTemplate}
       />
 
       {/* Clear Canvas Confirmation */}
