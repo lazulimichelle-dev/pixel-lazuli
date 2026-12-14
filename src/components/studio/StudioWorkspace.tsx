@@ -606,6 +606,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
             <span>{savingState === 'saving' ? 'Salvando...' : 'Salvo'}</span>
           </button>
 
+          <button type="button" onClick={() => setAssistantOpen(true)} aria-label="Minha Assistente IA" className="min-h-[40px] px-3 rounded-xl bg-violet-600/20 border border-violet-500/40 text-xs font-semibold text-violet-200 flex items-center gap-1.5"><Bot className="w-4 h-4"/><span className="hidden sm:inline">Minha IA</span></button>
           <button
             type="button"
             onClick={() => setActionsSheetOpen(true)}
@@ -936,6 +937,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           </div>
         </aside>
       </div>
+
+      {assistantOpen && <CreativeAssistantPanel project={draft} onClose={() => setAssistantOpen(false)} />}
 
       {/* Bottom 2D Frame-by-Frame Animation Timeline */}
       <section className="shrink-0 border-t border-slate-800 bg-[#0B1122]">
