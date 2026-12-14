@@ -647,8 +647,15 @@ export default function App() {
 
         {section === 'marketplace' && (
           <MarketplaceView
-            onCreateCharacter={(title, imageDataUrl) => {
-              void handleCreateProject({ title, category: 'character', width: 340, height: 340, fps: 8, initialImageUrl: imageDataUrl });
+            onCreateCharacter={(title, imageDataUrl, isBackground) => {
+              void handleCreateProject({
+                title,
+                category: isBackground ? 'drawing' : 'character',
+                width: isBackground ? 640 : 512,
+                height: isBackground ? 420 : 512,
+                fps: 8,
+                initialImageUrl: imageDataUrl,
+              });
             }}
           />
         )}
