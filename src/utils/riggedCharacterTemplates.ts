@@ -53,6 +53,7 @@ const animal = (id:string,name:string,description:string,kind:'cat'|'dog',fur:st
   return {id,name,description,category:'Animais',parts};
 };
 export const RIGGED_CHARACTER_TEMPLATES: RiggedCharacterTemplate[] = [
+  robot(),
   human('basic-human','Humano básico','Modelo humano articulado de referência.','Pessoas',{skin:'#F2C6A0',hair:'#49352A',shirt:'#F59E0B',accent:'#FDE68A',pants:'#2563EB',shoes:'#334155'}),
   human('girl-curly','Lia — menina cacheada','Menina com cabelo cacheado, camiseta coral e calça azul.','Pessoas',{skin:'#B97853',hair:'#38251F',shirt:'#F06D72',accent:'#FFD166',pants:'#4169A1',shoes:'#F7F1E8',hairStyle:'curly'}),
   human('boy-blue','Theo — menino','Menino de cabelo curto, camiseta azul e calça mostarda.','Pessoas',{skin:'#E4B58F',hair:'#49352A',shirt:'#3B82C4',accent:'#FDE68A',pants:'#D69B36',shoes:'#334155'}),
