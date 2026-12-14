@@ -3,7 +3,6 @@ import {
   BookOpen,
   Brush,
   Copy,
-  Download,
   Film,
   FolderOpen,
   Home,
