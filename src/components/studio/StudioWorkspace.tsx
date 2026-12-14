@@ -370,7 +370,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     await addSceneElement(imageDataUrl, 'Personagem do Market', 'character');
   };
 
-  const updateSceneElement = (id: string, patch: Partial<SceneElement>) => {
+  const updateSceneElement = (id: string, patch: Partial<SceneElement>, immediate = true) => {
     const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
       ...scene,
       frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
@@ -378,7 +378,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         elements: (frame.elements || []).map((element) => element.id === id ? { ...element, ...patch } : element),
       })),
     }));
-    persistDraft({ ...draft, scenes: nextScenes }, true);
+    persistDraft({ ...draft, scenes: nextScenes }, immediate);
   };
 
   const moveSceneElementToEdge = (id: string, edge: 'back' | 'front') => {
@@ -681,7 +681,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               onSelectElement={setSelectedElementId}
               onMoveElement={(id, dx, dy) => {
                 const item = sceneElements.find((element) => element.id === id);
-                if (item) updateSceneElement(id, { x: Math.max(0, Math.min(draft.width - item.width, item.x + dx)), y: Math.max(0, Math.min(draft.height - item.height, item.y + dy)) });
+                if (item) updateSceneElement(id, { x: Math.max(0, Math.min(draft.width - item.width, item.x + dx)), y: Math.max(0, Math.min(draft.height - item.height, item.y + dy)) }, false);
               }}
               stabilizer={stabilizer}
               prevFrameImageDataUrl={prevFrame?.imageDataUrl}
