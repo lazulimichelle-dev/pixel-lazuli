@@ -28,6 +28,14 @@ export interface CanvasLayerData {
   imageDataUrl: string; // PNG data URL with transparency
 }
 
+export interface RigPoint {
+  id: string;
+  name: string;
+  kind: 'fixed' | 'joint' | 'deform';
+  x: number;
+  y: number;
+}
+
 export interface SceneElement {
   id: string;
   name: string;
@@ -41,6 +49,9 @@ export interface SceneElement {
   opacity: number;
   visible: boolean;
   locked: boolean;
+  pivotX?: number;
+  pivotY?: number;
+  rigPoints?: RigPoint[];
 }
 
 export interface AnimationFrame {

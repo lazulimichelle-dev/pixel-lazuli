@@ -738,13 +738,16 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
                 height: item.height,
                 opacity: item.opacity,
                 transform: `rotate(${item.rotation}deg)`,
-                transformOrigin: 'center center',
+                transformOrigin: `${(item.pivotX ?? 0.5) * 100}% ${(item.pivotY ?? 0.5) * 100}%`,
                 zIndex: 2,
                 objectFit: 'contain',
               }}
             />
           ))}
 
+          {sceneElements.filter((item) => item.id === selectedElementId && item.visible).flatMap((item) => (item.rigPoints || []).map((point) => (
+            <div key={point.id} title={point.name + ' · ' + point.kind} className="pointer-events-none absolute z-10 flex items-center justify-center rounded-full border-2 border-white shadow-lg" style={{ left: item.x + point.x * item.width, top: item.y + point.y * item.height, width: 14, height: 14, transform: 'translate(-50%, -50%)', backgroundColor: point.kind === 'fixed' ? '#F59E0B' : point.kind === 'joint' ? '#8B5CF6' : '#10B981' }} />
+          )))}
           {/* Onion Skin: Previous Frame (subtle sky-blue tint) */}
           {onionSkinEnabled && !isPlaying && prevFrameImageDataUrl && (
             <img

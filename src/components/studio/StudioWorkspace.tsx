@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bot,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -42,6 +43,7 @@ import {
   StudioPreferences,
   StudioProject,
   SceneElement,
+  RigPoint,
 } from '../../types/studio';
 import { createBlankDataUrl, createId, generateThumbnailDataUrl } from '../../utils/canvasHelpers';
 import {
@@ -52,6 +54,7 @@ import {
 } from '../../utils/exporters';
 import { DrawingCanvas, DrawingCanvasHandle } from './DrawingCanvas';
 import { ColorBrushSheet, StudioActionsSheet } from './StudioControlsModal';
+import { CreativeAssistantPanel } from './CreativeAssistantPanel';
 
 interface StudioWorkspaceProps {
   project: StudioProject;
@@ -104,6 +107,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [layersOpen, setLayersOpen] = useState(false);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [stabilizer, setStabilizer] = useState(25);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [cropRect, setCropRect] = useState({ x: 0, y: 0, width: 50, height: 50 });
+  const [rigPointDraft, setRigPointDraft] = useState({ name: 'Articulação', kind: 'joint' as RigPoint['kind'], x: 50, y: 50 });
 
   const [colorSheetOpen, setColorSheetOpen] = useState(false);
   const [actionsSheetOpen, setActionsSheetOpen] = useState(false);
@@ -381,6 +387,40 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     persistDraft({ ...draft, scenes: nextScenes }, immediate);
   };
 
+  const addRigPoint = () => {
+    if (!selectedElement) { showToast('Selecione uma camada primeiro.'); return; }
+    const point: RigPoint = { id: createId('rig'), name: rigPointDraft.name.trim() || 'Ponto', kind: rigPointDraft.kind, x: Math.max(0, Math.min(100, rigPointDraft.x)) / 100, y: Math.max(0, Math.min(100, rigPointDraft.y)) / 100 };
+    updateSceneElement(selectedElement.id, { rigPoints: [...(selectedElement.rigPoints || []), point] }, true);
+    showToast(point.kind === 'fixed' ? 'Ponto fixo criado' : point.kind === 'joint' ? 'Articulação criada' : 'Ponto de deformação criado');
+  };
+
+  const setRigPointAsPivot = (point: RigPoint) => {
+    if (!selectedElement) return;
+    updateSceneElement(selectedElement.id, { pivotX: point.x, pivotY: point.y }, true);
+    showToast('Pivô definido: ' + point.name);
+  };
+
+  const cropSelectedElement = async () => {
+    if (!selectedElement) { showToast('Selecione uma imagem para recortar.'); return; }
+    try {
+      const image = new Image(); image.src = selectedElement.imageDataUrl;
+      await new Promise<void>((resolve, reject) => { image.onload = () => resolve(); image.onerror = () => reject(new Error('Falha ao abrir imagem')); });
+      const x = Math.max(0, Math.min(99, cropRect.x)) / 100;
+      const y = Math.max(0, Math.min(99, cropRect.y)) / 100;
+      const w = Math.max(1, Math.min(100 - x * 100, cropRect.width)) / 100;
+      const h = Math.max(1, Math.min(100 - y * 100, cropRect.height)) / 100;
+      const sx = Math.round(x * image.naturalWidth), sy = Math.round(y * image.naturalHeight);
+      const sw = Math.max(1, Math.min(image.naturalWidth - sx, Math.round(w * image.naturalWidth)));
+      const sh = Math.max(1, Math.min(image.naturalHeight - sy, Math.round(h * image.naturalHeight)));
+      const canvas = document.createElement('canvas'); canvas.width = sw; canvas.height = sh;
+      const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Canvas indisponível');
+      ctx.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh);
+      const piece: SceneElement = { ...selectedElement, id: createId('cut'), name: selectedElement.name + ' - recorte', imageDataUrl: canvas.toDataURL('image/png'), x: selectedElement.x + x * selectedElement.width, y: selectedElement.y + y * selectedElement.height, width: w * selectedElement.width, height: h * selectedElement.height, rotation: selectedElement.rotation, pivotX: 0.5, pivotY: 0.5, rigPoints: [] };
+      const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({ ...scene, frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({ ...frame, elements: [...(frame.elements || []), piece] })) }));
+      persistDraft({ ...draft, scenes: nextScenes }, true); setSelectedElementId(piece.id);
+      showToast('Parte recortada como camada independente. O original foi preservado.');
+    } catch (error) { showToast(error instanceof Error ? error.message : 'Não foi possível recortar a imagem.'); }
+  };
   const moveSceneElementToEdge = (id: string, edge: 'back' | 'front') => {
     const items = [...sceneElements];
     const index = items.findIndex((item) => item.id === id);
@@ -606,6 +646,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
             <span>{savingState === 'saving' ? 'Salvando...' : 'Salvo'}</span>
           </button>
 
+          <button type="button" onClick={() => setAssistantOpen(true)} aria-label="Minha Assistente IA" className="min-h-[40px] px-3 rounded-xl bg-violet-600/20 border border-violet-500/40 text-xs font-semibold text-violet-200 flex items-center gap-1.5"><Bot className="w-4 h-4"/><span className="hidden sm:inline">Minha IA</span></button>
           <button
             type="button"
             onClick={() => setActionsSheetOpen(true)}
@@ -744,6 +785,26 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                           </div>
                         </div>
                       ))}
+                      <div className="mt-3 border-t border-slate-800 pt-3 space-y-2">
+                        <p className="text-xs font-semibold text-slate-200">Recortar parte da imagem</p>
+                        <p className="text-[10px] text-slate-400">Informe X, Y, largura e altura em porcentagem. O recorte vira uma camada separada e a imagem original é preservada.</p>
+                        <div className="grid grid-cols-4 gap-1">
+                          {(['x','y','width','height'] as const).map((key) => <label key={key} className="text-[10px] text-slate-400">{({x:'X',y:'Y',width:'Largura',height:'Altura'} as const)[key]}<input type="number" min={0} max={100} value={cropRect[key]} onChange={(e) => setCropRect((v) => ({...v,[key]:Number(e.target.value)}))} className="mt-1 w-full min-w-0 rounded bg-slate-900 border border-slate-700 px-1.5 py-1 text-xs text-white" /></label>)}
+                        </div>
+                        <button type="button" disabled={selectedElement.locked} onClick={() => void cropSelectedElement()} className="w-full min-h-9 rounded-lg bg-amber-600/20 border border-amber-500/40 text-xs font-semibold text-amber-200 disabled:opacity-40">Recortar e criar camada</button>
+                      </div>
+                      <div className="mt-3 border-t border-slate-800 pt-3 space-y-2">
+                        <p className="text-xs font-semibold text-slate-200">Pontos móveis e fixos</p>
+                        <p className="text-[10px] text-slate-400">Defina a posição dentro da camada. Um ponto fixo pode ser usado como pivô de rotação.</p>
+                        <label className="block text-[10px] text-slate-400">Nome<input value={rigPointDraft.name} onChange={(e)=>setRigPointDraft(v=>({...v,name:e.target.value}))} className="mt-1 w-full rounded bg-slate-900 border border-slate-700 px-2 py-1.5 text-xs text-white"/></label>
+                        <div className="grid grid-cols-3 gap-1">
+                          <label className="text-[10px] text-slate-400">Tipo<select value={rigPointDraft.kind} onChange={(e)=>setRigPointDraft(v=>({...v,kind:e.target.value as RigPoint['kind']}))} className="mt-1 w-full rounded bg-slate-900 border border-slate-700 px-1 py-1.5 text-xs text-white"><option value="fixed">Fixo</option><option value="joint">Articulação</option><option value="deform">Deformação</option></select></label>
+                          <label className="text-[10px] text-slate-400">X %<input type="number" min={0} max={100} value={rigPointDraft.x} onChange={(e)=>setRigPointDraft(v=>({...v,x:Number(e.target.value)}))} className="mt-1 w-full rounded bg-slate-900 border border-slate-700 px-1 py-1.5 text-xs text-white"/></label>
+                          <label className="text-[10px] text-slate-400">Y %<input type="number" min={0} max={100} value={rigPointDraft.y} onChange={(e)=>setRigPointDraft(v=>({...v,y:Number(e.target.value)}))} className="mt-1 w-full rounded bg-slate-900 border border-slate-700 px-1 py-1.5 text-xs text-white"/></label>
+                        </div>
+                        <button type="button" disabled={selectedElement.locked} onClick={addRigPoint} className="w-full min-h-9 rounded-lg bg-violet-600/20 border border-violet-500/40 text-xs font-semibold text-violet-200 disabled:opacity-40">Adicionar ponto</button>
+                        {(selectedElement.rigPoints || []).map((point) => <div key={point.id} className="flex items-center gap-1 text-[10px] text-slate-300"><span className="flex-1 truncate">{point.name} · {point.kind==='fixed'?'fixo':point.kind==='joint'?'articulação':'deformação'}</span><button type="button" onClick={()=>setRigPointAsPivot(point)} className="rounded bg-slate-800 px-2 py-1">Usar pivô</button><button type="button" onClick={()=>updateSceneElement(selectedElement.id,{rigPoints:(selectedElement.rigPoints||[]).filter(p=>p.id!==point.id)})} className="text-rose-300 px-1">×</button></div>)}
+                      </div>
                     </div>
                   )}
                   {selectedElement && (
@@ -936,6 +997,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           </div>
         </aside>
       </div>
+
+      {assistantOpen && <CreativeAssistantPanel project={draft} onClose={() => setAssistantOpen(false)} />}
 
       {/* Bottom 2D Frame-by-Frame Animation Timeline */}
       <section className="shrink-0 border-t border-slate-800 bg-[#0B1122]">
