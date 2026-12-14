@@ -7,11 +7,12 @@ import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 type Props = {
   projects: StudioProject[];
   onRestore: (projects: StudioProject[]) => Promise<void>;
+  onImportLegacy: (userId: string) => Promise<number>;
 };
 
 type AuthMode = 'login' | 'signup' | 'reset';
 
-export function AccountPanel({ projects, onRestore }: Props) {
+export function AccountPanel({ projects, onRestore, onImportLegacy }: Props) {
   const [open, setOpen] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [mode, setMode] = useState<AuthMode>('login');
@@ -68,6 +69,19 @@ export function AccountPanel({ projects, onRestore }: Props) {
     } finally { setBusy(false); }
   }
 
+  async function importLegacyProjects() {
+    if (!session?.user) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const count = await onImportLegacy(session.user.id);
+      setMessage(count > 0
+        ? `${count} projeto(s) antigo(s) foram transferidos para esta conta.`
+        : 'Não há projetos antigos aguardando importação neste dispositivo.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível importar os projetos antigos.');
+    } finally { setBusy(false); }
+  }
+
   async function syncProjects() {
     if (!supabase || !session?.user) return;
     setBusy(true); setError(''); setMessage('');
@@ -119,7 +133,7 @@ export function AccountPanel({ projects, onRestore }: Props) {
     if (!supabase) return;
     const { error: signOutError } = await supabase.auth.signOut();
     if (signOutError) setError(signOutError.message);
-    else setMessage('Você saiu da sua conta. Seus projetos locais continuam neste dispositivo.');
+    else setMessage('Você saiu da conta. Os projetos dela ficam ocultos; os projetos locais sem conta continuam separados.');
   }
 
   return (
@@ -140,6 +154,7 @@ export function AccountPanel({ projects, onRestore }: Props) {
           ) : session ? (
             <>
               <p className="text-xs text-slate-500 dark:text-slate-400 break-all">Conectado como {session.user.email}</p>
+              <button disabled={busy} onClick={importLegacyProjects} className="w-full min-h-10 rounded-xl border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50">Importar projetos antigos deste dispositivo</button>
               <button disabled={busy} onClick={syncProjects} className="w-full min-h-10 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><Cloud className="w-4 h-4" /> {busy ? 'Processando...' : 'Enviar projetos para minha nuvem'}</button>
               <button disabled={busy} onClick={restoreProjects} className="w-full min-h-10 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50"><RefreshCw className="w-4 h-4" /> Recuperar projetos da nuvem</button>
               <button disabled={busy} onClick={signOut} className="w-full min-h-10 rounded-xl text-rose-600 text-xs font-semibold flex items-center justify-center gap-2"><LogOut className="w-4 h-4" /> Sair da conta</button>
@@ -159,7 +174,7 @@ export function AccountPanel({ projects, onRestore }: Props) {
           )}
           {message && <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400">{message}</p>}
           {error && <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">{error}</p>}
-          <p className="text-[10px] text-slate-400">Projetos locais permanecem neste dispositivo. A nuvem é uma cópia separada e privada.</p>
+          <p className="text-[10px] text-slate-400">Projetos locais são separados por conta neste navegador. A nuvem é uma cópia privada; faça backups regularmente.</p>
         </div>
       )}
     </div>
