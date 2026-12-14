@@ -1,4 +1,4 @@
-export type AppSection = 'home' | 'studio' | 'characters' | 'stories' | 'library';
+export type AppSection = 'home' | 'studio' | 'characters' | 'stories' | 'library' | 'marketplace';
 
 export type ThemePreference = 'dark' | 'light' | 'system';
 
