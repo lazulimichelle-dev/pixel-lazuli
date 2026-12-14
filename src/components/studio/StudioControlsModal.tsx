@@ -1,0 +1,450 @@
+import React from 'react';
+import { Check, Lock, Sparkles, Upload, X } from 'lucide-react';
+import { ArtworkMode, StudioProject } from '../../types/studio';
+import { futureCreativeAssistant } from '../../services/futureIntegrations';
+
+export const STUDIO_SWATCHES = [
+  '#0F172A',
+  '#FFFFFF',
+  '#1E3A8A',
+  '#2563EB',
+  '#38BDF8',
+  '#6366F1',
+  '#7C3AED',
+  '#EC4899',
+  '#EF4444',
+  '#F97316',
+  '#F59E0B',
+  '#10B981',
+  '#14B8A6',
+  '#94A3B8',
+];
+
+export const PAPER_BACKGROUNDS = [
+  { label: 'Branco Estúdio', value: '#F8FAFC' },
+  { label: 'Papel Quente', value: '#FEFCE8' },
+  { label: 'Azul Noite', value: '#0F172A' },
+  { label: 'Transparente', value: 'transparent' },
+];
+
+interface ColorBrushSheetProps {
+  open: boolean;
+  onClose: () => void;
+  color: string;
+  onColorChange: (hex: string) => void;
+  recentColors: string[];
+  strokeSize: number;
+  onStrokeSizeChange: (size: number) => void;
+  opacity: number;
+  onOpacityChange: (op: number) => void;
+  backgroundColor: string;
+  onBackgroundColorChange: (bg: string) => void;
+}
+
+export const ColorBrushSheet: React.FC<ColorBrushSheetProps> = ({
+  open,
+  onClose,
+  color,
+  onColorChange,
+  recentColors,
+  strokeSize,
+  onStrokeSizeChange,
+  opacity,
+  onOpacityChange,
+  backgroundColor,
+  onBackgroundColorChange,
+}) => {
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-md bg-white dark:bg-[#111930] border-t sm:border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl p-5 space-y-5 max-h-[85vh] overflow-y-auto studio-scroll"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
+
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            Cor, Traço e Papel
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar painel"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Espessura */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between text-sm">
+            <span className="font-medium text-slate-700 dark:text-slate-300">Espessura do traço</span>
+            <span className="font-mono-nums text-xs text-blue-600 dark:text-blue-400">{strokeSize} px</span>
+          </div>
+          <input
+            type="range"
+            min={1}
+            max={48}
+            value={strokeSize}
+            onChange={(e) => onStrokeSizeChange(Number(e.target.value))}
+            className="w-full accent-blue-600 h-2 bg-slate-200 dark:bg-slate-800 rounded-lg cursor-pointer"
+          />
+          <div className="grid grid-cols-5 gap-2 pt-1">
+            {[2, 6, 12, 22, 36].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => onStrokeSizeChange(preset)}
+                className={`min-h-[44px] rounded-xl border flex items-center justify-center transition-colors ${
+                  strokeSize === preset
+                    ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                <span
+                  className="rounded-full bg-current"
+                  style={{
+                    width: `${Math.min(24, Math.max(4, preset * 0.7))}px`,
+                    height: `${Math.min(24, Math.max(4, preset * 0.7))}px`,
+                  }}
+                />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Opacidade */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-sm">
+            <span className="font-medium text-slate-700 dark:text-slate-300">Opacidade</span>
+            <span className="font-mono-nums text-xs text-blue-600 dark:text-blue-400">
+              {Math.round(opacity * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={10}
+            max={100}
+            value={Math.round(opacity * 100)}
+            onChange={(e) => onOpacityChange(Number(e.target.value) / 100)}
+            className="w-full accent-blue-600 h-2 bg-slate-200 dark:bg-slate-800 rounded-lg cursor-pointer"
+          />
+        </div>
+
+        {/* Cores */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Paleta Lazúli</span>
+            <label className="flex items-center gap-2 text-xs font-medium text-blue-600 dark:text-blue-400 cursor-pointer min-h-[44px] px-2">
+              <span>Cor livre</span>
+              <input
+                type="color"
+                value={color}
+                onChange={(e) => onColorChange(e.target.value.toUpperCase())}
+                className="w-8 h-8 rounded-lg border-0 bg-transparent cursor-pointer"
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-7 gap-2">
+            {STUDIO_SWATCHES.map((swatch) => {
+              const active = color.toUpperCase() === swatch.toUpperCase();
+              return (
+                <button
+                  key={swatch}
+                  type="button"
+                  aria-label={`Selecionar cor ${swatch}`}
+                  onClick={() => onColorChange(swatch)}
+                  style={{ backgroundColor: swatch }}
+                  className={`min-h-[44px] rounded-xl border transition-transform active:scale-95 flex items-center justify-center ${
+                    active
+                      ? 'ring-2 ring-blue-500 ring-offset-2 ring-offset-white dark:ring-offset-[#111930] border-white/40'
+                      : 'border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  {active && (
+                    <Check
+                      className={`w-4 h-4 ${
+                        swatch === '#FFFFFF' || swatch === '#F59E0B' ? 'text-slate-900' : 'text-white'
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {recentColors.length > 0 && (
+            <div className="pt-1">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">Cores recentes</p>
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {recentColors.slice(0, 8).map((rc) => (
+                  <button
+                    key={rc}
+                    type="button"
+                    aria-label={`Cor recente ${rc}`}
+                    onClick={() => onColorChange(rc)}
+                    style={{ backgroundColor: rc }}
+                    className="w-9 h-9 shrink-0 rounded-lg border border-slate-300 dark:border-slate-700"
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Fundo da Cena */}
+        <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <span className="text-sm font-medium text-slate-700 dark:text-slate-300 block">
+            Fundo da cena
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            {PAPER_BACKGROUNDS.map((bg) => (
+              <button
+                key={bg.value}
+                type="button"
+                onClick={() => onBackgroundColorChange(bg.value)}
+                className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium flex items-center gap-2.5 transition-colors ${
+                  backgroundColor === bg.value
+                    ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                }`}
+              >
+                <span
+                  className={`w-5 h-5 rounded-md border border-slate-300 dark:border-slate-600 shrink-0 ${
+                    bg.value === 'transparent' ? 'canvas-checkerboard' : ''
+                  }`}
+                  style={bg.value !== 'transparent' ? { backgroundColor: bg.value } : undefined}
+                />
+                <span className="truncate">{bg.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface PreservationAndExportModalProps {
+  open: boolean;
+  onClose: () => void;
+  project: StudioProject;
+  currentFrameUrl: string;
+  onChangeArtworkMode: (mode: ArtworkMode) => void;
+  onExportPng: (includeBg: boolean) => void;
+  onExportGif: () => void;
+  onExportWebm: () => void;
+  canVideo: boolean;
+  exportingLabel: string | null;
+  onImportImageFile: (file: File) => void;
+  availableCharacters: StudioProject[];
+  onStampCharacter: (imageDataUrl: string) => void;
+}
+
+export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
+  open,
+  onClose,
+  project,
+  onChangeArtworkMode,
+  onExportPng,
+  onExportGif,
+  onExportWebm,
+  canVideo,
+  exportingLabel,
+  onImportImageFile,
+  availableCharacters,
+  onStampCharacter,
+}) => {
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-lg bg-white dark:bg-[#111930] border-t sm:border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl p-5 space-y-5 max-h-[88vh] overflow-y-auto studio-scroll"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
+
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            Importar, Exportar e Preservação
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar ações"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Importar Imagem & Personagens */}
+        <div className="space-y-3">
+          <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+            Inserir no quadro atual
+          </h4>
+          <label className="w-full min-h-[48px] px-4 rounded-xl border border-dashed border-blue-400/50 bg-blue-50/50 dark:bg-blue-500/10 hover:bg-blue-50 dark:hover:bg-blue-500/15 flex items-center justify-center gap-2.5 text-sm font-medium text-blue-700 dark:text-blue-300 cursor-pointer transition-colors">
+            <Upload className="w-4 h-4" />
+            <span>Importar imagem do dispositivo (PNG, JPG, SVG)</span>
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  onImportImageFile(file);
+                  onClose();
+                }
+              }}
+            />
+          </label>
+
+          {availableCharacters.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Reutilizar personagem salvo neste quadro:
+              </p>
+              <div className="flex items-center gap-2.5 overflow-x-auto pb-1 studio-scroll">
+                {availableCharacters.map((char) => (
+                  <button
+                    key={char.id}
+                    type="button"
+                    onClick={() => {
+                      if (char.thumbnailDataUrl) {
+                        onStampCharacter(char.thumbnailDataUrl);
+                        onClose();
+                      }
+                    }}
+                    className="shrink-0 w-24 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1122] p-2 text-left hover:border-blue-500 transition-colors"
+                  >
+                    <div className="w-full h-14 rounded-lg bg-white/90 overflow-hidden mb-1.5 flex items-center justify-center">
+                      {char.thumbnailDataUrl && (
+                        <img
+                          src={char.thumbnailDataUrl}
+                          alt={char.title}
+                          className="w-full h-full object-contain"
+                        />
+                      )}
+                    </div>
+                    <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                      {char.title}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Exportação */}
+        <div className="space-y-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+          <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+            Exportar criação
+          </h4>
+          {exportingLabel && (
+            <p className="text-xs text-blue-600 dark:text-blue-400 font-medium">
+              {exportingLabel}
+            </p>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => onExportPng(true)}
+              className="min-h-[46px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-100 transition-colors text-left"
+            >
+              Exportar PNG (com fundo)
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportPng(false)}
+              className="min-h-[46px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-100 transition-colors text-left"
+            >
+              Exportar PNG (transparente)
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(exportingLabel)}
+              onClick={onExportGif}
+              className="min-h-[46px] px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-sm font-semibold text-white transition-colors text-left"
+            >
+              Exportar Animação GIF
+            </button>
+            {canVideo && (
+              <button
+                type="button"
+                disabled={Boolean(exportingLabel)}
+                onClick={onExportWebm}
+                className="min-h-[46px] px-4 rounded-xl border border-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-50 text-sm font-medium text-blue-700 dark:text-blue-300 transition-colors text-left"
+              >
+                Exportar Vídeo WebM
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Preservação do Desenho Original vs Modo IA Futuro */}
+        <div className="space-y-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+              Preservação do traço original
+            </h4>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              {project.originalPreserved ? 'Original protegido' : 'Modo assistido'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => onChangeArtworkMode('original')}
+              className={`p-3.5 rounded-xl border text-left transition-colors ${
+                project.artworkMode === 'original'
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/15'
+                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100 mb-1">
+                <Lock className="w-4 h-4 text-blue-500" />
+                <span>Modo Original</span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Preserva integralmente o seu desenho manual. Animação 100% livre, sem créditos ou alterações automáticas.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onChangeArtworkMode('ai-assisted')}
+              className={`p-3.5 rounded-xl border text-left transition-colors ${
+                project.artworkMode === 'ai-assisted'
+                  ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15'
+                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+              }`}
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100 mb-1">
+                <Sparkles className="w-4 h-4 text-indigo-400" />
+                <span>Aprimoramento Opcional</span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                {futureCreativeAssistant.isConnected()
+                  ? 'Comparar original e versão articulada.'
+                  : 'Arquitetura pronta para futura integração opcional de IA. Seu desenho original nunca é modificado sem autorização.'}
+              </p>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

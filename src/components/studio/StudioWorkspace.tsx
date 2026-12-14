@@ -1,0 +1,1104 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Circle,
+  Copy,
+  Download,
+  Eraser,
+  Eye,
+  Film,
+  Hand,
+  Layers,
+  Maximize2,
+  Minus,
+  PaintBucket,
+  Pause,
+  Pen,
+  Pencil,
+  Pipette,
+  Play,
+  Plus,
+  Redo2,
+  RotateCcw,
+  Save,
+  SlidersHorizontal,
+  Square,
+  Trash2,
+  Triangle,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {
+  AnimationFrame,
+  AnimationScene,
+  ArtworkMode,
+  DrawingTool,
+  StudioPreferences,
+  StudioProject,
+} from '../../types/studio';
+import { createBlankDataUrl, createId, generateThumbnailDataUrl } from '../../utils/canvasHelpers';
+import {
+  canExportVideo,
+  exportFrameAsPng,
+  exportSceneAsGif,
+  exportSceneAsWebM,
+} from '../../utils/exporters';
+import { DrawingCanvas, DrawingCanvasHandle } from './DrawingCanvas';
+import { ColorBrushSheet, StudioActionsSheet } from './StudioControlsModal';
+
+interface StudioWorkspaceProps {
+  project: StudioProject;
+  preferences: StudioPreferences;
+  availableCharacters: StudioProject[];
+  onSaveProject: (updated: StudioProject) => Promise<void>;
+  onUpdatePreferences: (patch: Partial<StudioPreferences>) => void;
+  onExitStudio: () => void;
+}
+
+const TOOL_ITEMS: { id: DrawingTool; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'brush', label: 'Pincel', icon: Pen },
+  { id: 'pencil', label: 'Lápis', icon: Pencil },
+  { id: 'marker', label: 'Marcador', icon: Minus },
+  { id: 'eraser', label: 'Borracha', icon: Eraser },
+  { id: 'fill', label: 'Preencher', icon: PaintBucket },
+  { id: 'line', label: 'Linha', icon: Minus },
+  { id: 'rect', label: 'Retângulo', icon: Square },
+  { id: 'circle', label: 'Círculo', icon: Circle },
+  { id: 'triangle', label: 'Triângulo', icon: Triangle },
+  { id: 'eyedropper', label: 'Conta-gotas', icon: Pipette },
+  { id: 'pan', label: 'Mover Tela', icon: Hand },
+];
+
+export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
+  project,
+  preferences,
+  availableCharacters,
+  onSaveProject,
+  onUpdatePreferences,
+  onExitStudio,
+}) => {
+  const [draft, setDraft] = useState<StudioProject>(project);
+  const [activeSceneId, setActiveSceneId] = useState<string>(project.scenes[0]?.id || '');
+  const [activeFrameId, setActiveFrameId] = useState<string>(project.scenes[0]?.frames[0]?.id || '');
+
+  const [tool, setTool] = useState<DrawingTool>('brush');
+  const [color, setColor] = useState<string>(preferences.recentColors[0] || '#2563EB');
+  const [strokeSize, setStrokeSize] = useState<number>(8);
+  const [opacity, setOpacity] = useState<number>(1);
+
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [zoomPercent, setZoomPercent] = useState(100);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [previewTheater, setPreviewTheater] = useState(false);
+  const [timelineExpanded, setTimelineExpanded] = useState(true);
+
+  const [colorSheetOpen, setColorSheetOpen] = useState(false);
+  const [actionsSheetOpen, setActionsSheetOpen] = useState(false);
+  const [scenesMenuOpen, setScenesMenuOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+
+  const [savingState, setSavingState] = useState<'saved' | 'saving'>('saved');
+  const [exportingLabel, setExportingLabel] = useState<string | null>(null);
+  const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
+
+  const canvasHandleRef = useRef<DrawingCanvasHandle>(null);
+  const saveTimeoutRef = useRef<number | null>(null);
+
+  // Sync when opening a different project
+  useEffect(() => {
+    setDraft(project);
+    const sId = project.scenes[0]?.id || '';
+    const fId = project.scenes[0]?.frames[0]?.id || '';
+    setActiveSceneId(sId);
+    setActiveFrameId(fId);
+    setIsPlaying(false);
+  }, [project.id]);
+
+  const activeScene: AnimationScene = useMemo(() => {
+    return draft.scenes.find((s) => s.id === activeSceneId) || draft.scenes[0];
+  }, [draft.scenes, activeSceneId]);
+
+  const activeFrameIndex = useMemo(() => {
+    const idx = activeScene.frames.findIndex((f) => f.id === activeFrameId);
+    return idx >= 0 ? idx : 0;
+  }, [activeScene, activeFrameId]);
+
+  const activeFrame: AnimationFrame = activeScene.frames[activeFrameIndex] || activeScene.frames[0];
+  const prevFrame = activeFrameIndex > 0 ? activeScene.frames[activeFrameIndex - 1] : undefined;
+  const nextFrame =
+    activeFrameIndex < activeScene.frames.length - 1
+      ? activeScene.frames[activeFrameIndex + 1]
+      : undefined;
+
+  const showToast = useCallback((msg: string) => {
+    setFeedbackToast(msg);
+    window.setTimeout(() => {
+      setFeedbackToast((cur) => (cur === msg ? null : cur));
+    }, 2600);
+  }, []);
+
+  const persistDraft = useCallback(
+    (nextDraft: StudioProject, immediate = false) => {
+      setDraft(nextDraft);
+      setSavingState('saving');
+      if (saveTimeoutRef.current) {
+        window.clearTimeout(saveTimeoutRef.current);
+      }
+      const runSave = async () => {
+        const firstScene = nextDraft.scenes[0];
+        const coverFrame = firstScene?.frames[0]?.imageDataUrl || '';
+        const thumb = await generateThumbnailDataUrl(
+          coverFrame,
+          nextDraft.width,
+          nextDraft.height,
+          firstScene?.backgroundColor || '#F8FAFC'
+        );
+        const withThumb: StudioProject = { ...nextDraft, thumbnailDataUrl: thumb };
+        await onSaveProject(withThumb);
+        setSavingState('saved');
+      };
+
+      if (immediate) {
+        void runSave();
+      } else {
+        saveTimeoutRef.current = window.setTimeout(() => {
+          void runSave();
+        }, 450);
+      }
+    },
+    [onSaveProject]
+  );
+
+  // Playback loop via requestAnimationFrame
+  useEffect(() => {
+    if (!isPlaying || activeScene.frames.length <= 1) return;
+    let rafId = 0;
+    let lastSwitch = performance.now();
+    let curIdx = activeFrameIndex;
+
+    const tick = (now: number) => {
+      const frame = activeScene.frames[curIdx] || activeScene.frames[0];
+      const frameDurationMs = (1000 / Math.max(1, draft.fps)) * (frame?.durationMultiplier || 1);
+      if (now - lastSwitch >= frameDurationMs) {
+        curIdx = (curIdx + 1) % activeScene.frames.length;
+        setActiveFrameId(activeScene.frames[curIdx].id);
+        lastSwitch = now;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying, activeScene.frames, draft.fps, activeFrameIndex]);
+
+  const handleColorSelect = (hex: string) => {
+    const normalized = hex.toUpperCase();
+    setColor(normalized);
+    const nextRecent = [
+      normalized,
+      ...preferences.recentColors.filter((c) => c.toUpperCase() !== normalized),
+    ].slice(0, 10);
+    onUpdatePreferences({ recentColors: nextRecent });
+  };
+
+  const handleFrameDataChange = useCallback(
+    (newDataUrl: string) => {
+      setDraft((prev) => {
+        const nextScenes = prev.scenes.map((scene) => {
+          if (scene.id !== activeScene.id) return scene;
+          return {
+            ...scene,
+            frames: scene.frames.map((frm) =>
+              frm.id === activeFrame.id ? { ...frm, imageDataUrl: newDataUrl } : frm
+            ),
+          };
+        });
+        const nextDraft = { ...prev, scenes: nextScenes };
+        persistDraft(nextDraft, false);
+        return nextDraft;
+      });
+    },
+    [activeScene.id, activeFrame.id, persistDraft]
+  );
+
+  const handleAddFrame = () => {
+    setIsPlaying(false);
+    const newFrame: AnimationFrame = {
+      id: createId('frm'),
+      name: `Quadro ${activeScene.frames.length + 1}`,
+      durationMultiplier: 1,
+      imageDataUrl: createBlankDataUrl(draft.width, draft.height),
+    };
+    const nextScenes = draft.scenes.map((sc) => {
+      if (sc.id !== activeScene.id) return sc;
+      const frames = [...sc.frames];
+      frames.splice(activeFrameIndex + 1, 0, newFrame);
+      return { ...sc, frames };
+    });
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+    setActiveFrameId(newFrame.id);
+  };
+
+  const handleDuplicateFrame = () => {
+    setIsPlaying(false);
+    const copy: AnimationFrame = {
+      ...activeFrame,
+      id: createId('frm'),
+      name: `${activeFrame.name} (cópia)`,
+    };
+    const nextScenes = draft.scenes.map((sc) => {
+      if (sc.id !== activeScene.id) return sc;
+      const frames = [...sc.frames];
+      frames.splice(activeFrameIndex + 1, 0, copy);
+      return { ...sc, frames };
+    });
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+    setActiveFrameId(copy.id);
+    showToast('Quadro duplicado');
+  };
+
+  const handleDeleteFrame = () => {
+    if (activeScene.frames.length <= 1) {
+      showToast('A cena precisa ter pelo menos 1 quadro.');
+      return;
+    }
+    setIsPlaying(false);
+    const nextFrames = activeScene.frames.filter((f) => f.id !== activeFrame.id);
+    const nextActive = nextFrames[Math.min(activeFrameIndex, nextFrames.length - 1)];
+    const nextScenes = draft.scenes.map((sc) =>
+      sc.id === activeScene.id ? { ...sc, frames: nextFrames } : sc
+    );
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+    setActiveFrameId(nextActive.id);
+  };
+
+  const handleMoveFrame = (direction: -1 | 1) => {
+    const targetIdx = activeFrameIndex + direction;
+    if (targetIdx < 0 || targetIdx >= activeScene.frames.length) return;
+    setIsPlaying(false);
+    const frames = [...activeScene.frames];
+    const [removed] = frames.splice(activeFrameIndex, 1);
+    frames.splice(targetIdx, 0, removed);
+    const nextScenes = draft.scenes.map((sc) =>
+      sc.id === activeScene.id ? { ...sc, frames } : sc
+    );
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+  };
+
+  const handleAddScene = () => {
+    setIsPlaying(false);
+    const newFrm: AnimationFrame = {
+      id: createId('frm'),
+      name: 'Quadro 1',
+      durationMultiplier: 1,
+      imageDataUrl: createBlankDataUrl(draft.width, draft.height),
+    };
+    const newScene: AnimationScene = {
+      id: createId('scn'),
+      title: `Cena ${draft.scenes.length + 1}`,
+      backgroundColor: activeScene.backgroundColor,
+      frames: [newFrm],
+    };
+    persistDraft({ ...draft, scenes: [...draft.scenes, newScene] }, true);
+    setActiveSceneId(newScene.id);
+    setActiveFrameId(newFrm.id);
+    setScenesMenuOpen(false);
+    showToast(`${newScene.title} criada`);
+  };
+
+  const handleImportFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      if (typeof reader.result === 'string' && canvasHandleRef.current) {
+        await canvasHandleRef.current.importImageUrl(reader.result);
+        showToast('Imagem importada no quadro');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleStampCharacter = async (imageDataUrl: string) => {
+    if (!canvasHandleRef.current) return;
+    await canvasHandleRef.current.importImageUrl(imageDataUrl);
+    showToast('Personagem inserido no quadro');
+  };
+
+  const handleExportPng = async (includeBg: boolean) => {
+    await exportFrameAsPng(
+      activeFrame.imageDataUrl,
+      draft.width,
+      draft.height,
+      activeScene.backgroundColor,
+      includeBg,
+      `${draft.title}-${activeFrame.name}`
+    );
+    showToast('PNG exportado com sucesso');
+  };
+
+  const handleExportGif = async () => {
+    try {
+      setExportingLabel('Gerando GIF animado...');
+      await exportSceneAsGif(activeScene, draft.width, draft.height, draft.fps, draft.title);
+      showToast('Animação GIF exportada');
+    } catch {
+      showToast('Erro ao gerar GIF');
+    } finally {
+      setExportingLabel(null);
+    }
+  };
+
+  const handleExportWebm = async () => {
+    try {
+      setExportingLabel('Gravando vídeo WebM...');
+      await exportSceneAsWebM(activeScene, draft.width, draft.height, draft.fps, draft.title);
+      showToast('Vídeo WebM exportado');
+    } catch {
+      showToast('Não foi possível exportar WebM neste navegador');
+    } finally {
+      setExportingLabel(null);
+    }
+  };
+
+  const handleArtworkModeChange = (mode: ArtworkMode) => {
+    persistDraft(
+      {
+        ...draft,
+        artworkMode: mode,
+        originalPreserved: mode === 'original',
+      },
+      true
+    );
+    showToast(
+      mode === 'original'
+        ? 'Modo Original ativo: traço manual 100% preservado'
+        : 'Modo preparado para comparação opcional'
+    );
+  };
+
+  return (
+    <div className="h-[100dvh] w-full flex flex-col bg-[#080D1B] text-slate-100 overflow-hidden select-none">
+      {/* Top Studio Header Bar */}
+      <header className="h-14 shrink-0 px-2 sm:px-4 border-b border-slate-800/90 bg-[#0D1428]/95 backdrop-blur-md flex items-center justify-between gap-2 z-30">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={async () => {
+              await persistDraft(draft, true);
+              onExitStudio();
+            }}
+            aria-label="Voltar ao início"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-300 hover:text-white hover:bg-slate-800/80 transition-colors shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+
+          <input
+            type="text"
+            value={draft.title}
+            onChange={(e) => persistDraft({ ...draft, title: e.target.value })}
+            aria-label="Nome do projeto"
+            className="min-w-0 w-32 sm:w-52 bg-transparent hover:bg-slate-800/50 focus:bg-slate-800/80 rounded-lg px-2 py-1.5 text-sm font-semibold text-white outline-none border border-transparent focus:border-blue-500/60 truncate"
+          />
+
+          {/* Scene Selector */}
+          <div className="relative hidden md:block">
+            <button
+              type="button"
+              onClick={() => setScenesMenuOpen((v) => !v)}
+              className="min-h-[38px] px-3 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Film className="w-3.5 h-3.5 text-blue-400" />
+              <span className="max-w-[120px] truncate">{activeScene.title}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            </button>
+            {scenesMenuOpen && (
+              <div className="absolute left-0 mt-2 w-56 rounded-xl bg-[#111930] border border-slate-700/80 shadow-xl p-1.5 z-50">
+                {draft.scenes.map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setActiveSceneId(sc.id);
+                      setActiveFrameId(sc.frames[0]?.id || '');
+                      setScenesMenuOpen(false);
+                    }}
+                    className={`w-full px-3 py-2 rounded-lg text-left text-xs font-medium flex items-center justify-between ${
+                      sc.id === activeScene.id
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="truncate">{sc.title}</span>
+                    <span className="font-mono-nums opacity-75">{sc.frames.length}q</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleAddScene}
+                  className="w-full mt-1 px-3 py-2 rounded-lg text-left text-xs font-semibold text-blue-400 hover:bg-blue-500/10 flex items-center gap-1.5 border-t border-slate-800"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Nova cena</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Center Undo/Redo & Zoom */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={!canUndo || isPlaying}
+            onClick={() => canvasHandleRef.current?.undo()}
+            aria-label="Desfazer"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-200 hover:bg-slate-800 disabled:opacity-30 transition-colors"
+          >
+            <Undo2 className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canRedo || isPlaying}
+            onClick={() => canvasHandleRef.current?.redo()}
+            aria-label="Refazer"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-200 hover:bg-slate-800 disabled:opacity-30 transition-colors"
+          >
+            <Redo2 className="w-5 h-5" />
+          </button>
+
+          <div className="hidden sm:flex items-center gap-0.5 ml-1 pl-2 border-l border-slate-800">
+            <button
+              type="button"
+              onClick={() => canvasHandleRef.current?.zoomBy(0.85)}
+              aria-label="Diminuir zoom"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => canvasHandleRef.current?.resetView()}
+              className="min-h-[38px] px-2 rounded-lg text-xs font-mono-nums text-slate-300 hover:bg-slate-800"
+            >
+              {zoomPercent}%
+            </button>
+            <button
+              type="button"
+              onClick={() => canvasHandleRef.current?.zoomBy(1.18)}
+              aria-label="Aumentar zoom"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Right Actions */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              void persistDraft(draft, true);
+              showToast('Projeto salvo localmente');
+            }}
+            aria-label="Salvar projeto"
+            className="hidden sm:flex min-h-[40px] px-3 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-xs font-medium text-slate-200 items-center gap-1.5 transition-colors"
+          >
+            <Save className="w-4 h-4 text-blue-400" />
+            <span>{savingState === 'saving' ? 'Salvando...' : 'Salvo'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActionsSheetOpen(true)}
+            className="min-h-[44px] px-3 sm:px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            <span className="hidden xs:inline sm:inline">Exportar</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Studio Body */}
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row relative">
+        {/* Desktop Left Vertical Tool Dock */}
+        <aside className="hidden lg:flex flex-col w-16 shrink-0 border-r border-slate-800/90 bg-[#0D1428] py-2 items-center gap-1 overflow-y-auto studio-scroll">
+          {TOOL_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = tool === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                aria-label={item.label}
+                onClick={() => setTool(item.id)}
+                className={`w-11 h-11 rounded-xl flex items-center justify-center transition-colors shrink-0 ${
+                  active
+                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+              </button>
+            );
+          })}
+
+          <div className="w-8 h-px bg-slate-800 my-1" />
+
+          {/* Color & Stroke Trigger */}
+          <button
+            type="button"
+            title="Cor e Traço"
+            aria-label="Cor e Traço"
+            onClick={() => setColorSheetOpen(true)}
+            className="w-11 h-11 rounded-xl border border-slate-700 bg-slate-900 flex flex-col items-center justify-center gap-1 hover:border-blue-500 transition-colors shrink-0"
+          >
+            <span
+              className="w-5 h-5 rounded-full border border-white/40"
+              style={{ backgroundColor: color }}
+            />
+          </button>
+
+          <button
+            type="button"
+            title="Limpar quadro"
+            aria-label="Limpar quadro"
+            onClick={() => setConfirmClearOpen(true)}
+            className="w-11 h-11 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition-colors shrink-0"
+          >
+            <RotateCcw className="w-5 h-5" />
+          </button>
+        </aside>
+
+        {/* Center Canvas Viewport */}
+        <main className="flex-1 min-w-0 min-h-0 relative flex flex-col">
+          <div className="flex-1 min-h-0 relative">
+            <DrawingCanvas
+              ref={canvasHandleRef}
+              frameId={activeFrame.id}
+              frameImageDataUrl={activeFrame.imageDataUrl}
+              prevFrameImageDataUrl={prevFrame?.imageDataUrl}
+              nextFrameImageDataUrl={nextFrame?.imageDataUrl}
+              onionSkinEnabled={preferences.onionSkinEnabled}
+              onionSkinPrevOpacity={preferences.onionSkinPrevOpacity}
+              onionSkinNextOpacity={preferences.onionSkinNextOpacity}
+              width={draft.width}
+              height={draft.height}
+              backgroundColor={activeScene.backgroundColor}
+              tool={tool}
+              color={color}
+              strokeSize={strokeSize}
+              opacity={opacity}
+              isPlaying={isPlaying}
+              onFrameChange={handleFrameDataChange}
+              onPickColor={(hex) => {
+                handleColorSelect(hex);
+                setTool('brush');
+                showToast(`Cor capturada: ${hex}`);
+              }}
+              onHistoryStateChange={(u, r) => {
+                setCanUndo(u);
+                setCanRedo(r);
+              }}
+              onZoomChange={setZoomPercent}
+            />
+
+            {/* Floating Mobile Zoom & View Controls */}
+            <div className="sm:hidden absolute top-3 right-3 flex items-center gap-1 bg-[#0D1428]/90 backdrop-blur-md border border-slate-800 rounded-xl p-1">
+              <button
+                type="button"
+                aria-label="Ajustar tela"
+                onClick={() => canvasHandleRef.current?.resetView()}
+                className="min-h-[38px] px-2.5 rounded-lg text-xs font-mono-nums text-slate-200 hover:bg-slate-800"
+              >
+                {zoomPercent}%
+              </button>
+              <button
+                type="button"
+                aria-label="Limpar quadro"
+                onClick={() => setConfirmClearOpen(true)}
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-300 hover:text-rose-400"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Artwork Preservation Subtle Indicator */}
+            <div className="pointer-events-none absolute top-3 left-3 hidden sm:flex items-center gap-2 bg-[#0D1428]/85 backdrop-blur-md border border-slate-800/90 rounded-lg px-2.5 py-1 text-xs text-slate-300">
+              <span>{draft.artworkMode === 'original' ? 'Modo Original' : 'Modo Assistido'}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-nums">
+                {draft.width}×{draft.height}
+              </span>
+            </div>
+
+            {/* Feedback Toast */}
+            {feedbackToast && (
+              <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 bg-blue-600 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-lg">
+                {feedbackToast}
+              </div>
+            )}
+          </div>
+
+          {/* Mobile/Tablet Compact Tool Bar (Thumb-reachable!) */}
+          <div className="lg:hidden shrink-0 border-t border-slate-800/90 bg-[#0D1428] px-2 py-1.5 flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Cor e Espessura"
+              onClick={() => setColorSheetOpen(true)}
+              className="min-h-[44px] px-2.5 rounded-xl border border-slate-700 bg-slate-900 flex items-center gap-2 shrink-0"
+            >
+              <span
+                className="w-5 h-5 rounded-full border border-white/40"
+                style={{ backgroundColor: color }}
+              />
+              <span className="font-mono-nums text-xs text-slate-200">{strokeSize}px</span>
+            </button>
+
+            <div className="flex-1 flex items-center gap-1 overflow-x-auto studio-scroll">
+              {TOOL_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = tool === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-label={item.label}
+                    onClick={() => setTool(item.id)}
+                    className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-300 hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span className="text-xs font-medium whitespace-nowrap hidden sm:inline">
+                      {item.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </main>
+
+        {/* Desktop Right Quick Inspector (Color Swatches + Stroke Size + Scene Controls) */}
+        <aside className="hidden xl:flex flex-col w-64 shrink-0 border-l border-slate-800/90 bg-[#0D1428] p-4 gap-5 overflow-y-auto studio-scroll">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-300">Cor ativa</span>
+              <button
+                type="button"
+                onClick={() => setColorSheetOpen(true)}
+                className="text-xs font-medium text-blue-400 hover:text-blue-300"
+              >
+                Mais opções
+              </button>
+            </div>
+            <div className="flex items-center gap-3">
+              <input
+                type="color"
+                value={color}
+                onChange={(e) => handleColorSelect(e.target.value)}
+                aria-label="Seletor de cor"
+                className="w-11 h-11 rounded-xl border border-slate-700 bg-transparent cursor-pointer shrink-0"
+              />
+              <div className="grid grid-cols-5 gap-1.5 flex-1">
+                {['#0F172A', '#FFFFFF', '#2563EB', '#38BDF8', '#7C3AED', '#EF4444', '#F59E0B', '#10B981', '#EC4899', '#94A3B8'].map(
+                  (sw) => (
+                    <button
+                      key={sw}
+                      type="button"
+                      aria-label={`Cor ${sw}`}
+                      onClick={() => handleColorSelect(sw)}
+                      style={{ backgroundColor: sw }}
+                      className={`w-7 h-7 rounded-lg border ${
+                        color.toUpperCase() === sw
+                          ? 'ring-2 ring-blue-500 border-white'
+                          : 'border-slate-700'
+                      }`}
+                    />
+                  )
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-3 border-t border-slate-800/80">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-300">Espessura</span>
+              <span className="font-mono-nums text-blue-400">{strokeSize} px</span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={48}
+              value={strokeSize}
+              onChange={(e) => setStrokeSize(Number(e.target.value))}
+              className="w-full accent-blue-600 cursor-pointer"
+            />
+          </div>
+
+          <div className="space-y-2 pt-3 border-t border-slate-800/80">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-300">Opacidade</span>
+              <span className="font-mono-nums text-blue-400">{Math.round(opacity * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              value={Math.round(opacity * 100)}
+              onChange={(e) => setOpacity(Number(e.target.value) / 100)}
+              className="w-full accent-blue-600 cursor-pointer"
+            />
+          </div>
+
+          <div className="space-y-2.5 pt-3 border-t border-slate-800/80">
+            <span className="text-xs font-semibold text-slate-300 block">Ferramentas da cena</span>
+            <button
+              type="button"
+              onClick={() => setColorSheetOpen(true)}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-800/70 hover:bg-slate-800 text-xs font-medium text-slate-200 flex items-center gap-2"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-blue-400" />
+              <span>Papel e paleta completa</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActionsSheetOpen(true)}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-800/70 hover:bg-slate-800 text-xs font-medium text-slate-200 flex items-center gap-2"
+            >
+              <Layers className="w-4 h-4 text-blue-400" />
+              <span>Importar / Personagens</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      {/* Bottom 2D Frame-by-Frame Animation Timeline */}
+      <section className="shrink-0 border-t border-slate-800 bg-[#0B1122]">
+        {/* Timeline Control Strip */}
+        <div className="px-2 sm:px-4 py-1.5 flex items-center justify-between gap-2 border-b border-slate-800/70">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsPlaying((p) => !p)}
+              className={`min-h-[44px] px-3 sm:px-4 rounded-xl font-semibold text-xs sm:text-sm flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                isPlaying
+                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                  : 'bg-blue-600 hover:bg-blue-500 text-white'
+              }`}
+            >
+              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              <span>{isPlaying ? 'Pausar' : 'Reproduzir'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdatePreferences({ onionSkinEnabled: !preferences.onionSkinEnabled })
+              }
+              title="Onion Skin (Papel vegetal)"
+              className={`min-h-[44px] px-2.5 sm:px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                preferences.onionSkinEnabled
+                  ? 'border-blue-500/60 bg-blue-500/15 text-blue-300'
+                  : 'border-slate-800 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Eye className="w-4 h-4" />
+              <span className="hidden sm:inline">Onion Skin</span>
+            </button>
+
+            <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-xl px-2 min-h-[44px]">
+              <span className="text-[11px] text-slate-400">FPS</span>
+              <select
+                aria-label="Quadros por segundo (FPS)"
+                value={draft.fps}
+                onChange={(e) => persistDraft({ ...draft, fps: Number(e.target.value) }, true)}
+                className="bg-transparent text-xs font-mono-nums font-semibold text-blue-300 outline-none cursor-pointer"
+              >
+                {[1, 2, 4, 6, 8, 10, 12, 16, 24].map((f) => (
+                  <option key={f} value={f} className="bg-[#0D1428] text-slate-100">
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setIsPlaying(true);
+                setPreviewTheater(true);
+              }}
+              title="Pré-visualizar animação"
+              aria-label="Pré-visualizar animação"
+              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 flex items-center justify-center gap-1.5"
+            >
+              <Maximize2 className="w-4 h-4" />
+              <span className="hidden md:inline text-xs font-medium">Prévia</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTimelineExpanded((v) => !v)}
+              aria-label={timelineExpanded ? 'Recolher linha do tempo' : 'Expandir linha do tempo'}
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-300 hover:bg-slate-800"
+            >
+              {timelineExpanded ? (
+                <ChevronDown className="w-5 h-5" />
+              ) : (
+                <ChevronUp className="w-5 h-5" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Frames Strip */}
+        {timelineExpanded && (
+          <div className="px-2 sm:px-4 py-2.5 flex items-center gap-2.5 overflow-x-auto studio-scroll">
+            {activeScene.frames.map((frm, idx) => {
+              const selected = frm.id === activeFrame.id;
+              return (
+                <div
+                  key={frm.id}
+                  className={`shrink-0 flex flex-col gap-1 transition-transform ${
+                    selected ? 'scale-[1.02]' : ''
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setActiveFrameId(frm.id);
+                    }}
+                    className={`relative w-20 h-14 sm:w-24 sm:h-16 rounded-xl border-2 overflow-hidden transition-colors ${
+                      selected
+                        ? 'border-blue-500 ring-2 ring-blue-500/30'
+                        : 'border-slate-800 hover:border-slate-600'
+                    }`}
+                    style={{
+                      backgroundColor:
+                        activeScene.backgroundColor === 'transparent'
+                          ? '#1E293B'
+                          : activeScene.backgroundColor,
+                    }}
+                  >
+                    {frm.imageDataUrl && (
+                      <img
+                        src={frm.imageDataUrl}
+                        alt={frm.name}
+                        className="w-full h-full object-contain"
+                      />
+                    )}
+                    <span className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono-nums text-slate-200">
+                      {idx + 1}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+
+            {/* Frame Actions */}
+            <div className="shrink-0 flex items-center gap-1.5 pl-1">
+              <button
+                type="button"
+                onClick={handleAddFrame}
+                title="Novo quadro"
+                className="w-16 h-14 sm:w-20 sm:h-16 rounded-xl border border-dashed border-blue-500/50 bg-blue-500/10 hover:bg-blue-500/20 text-blue-300 flex flex-col items-center justify-center gap-1 transition-colors"
+              >
+                <Plus className="w-5 h-5" />
+                <span className="text-[11px] font-medium">Quadro</span>
+              </button>
+
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={activeFrameIndex === 0}
+                    onClick={() => handleMoveFrame(-1)}
+                    aria-label="Mover quadro para esquerda"
+                    className="w-9 h-7 rounded-lg bg-slate-800/80 hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-200"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={activeFrameIndex >= activeScene.frames.length - 1}
+                    onClick={() => handleMoveFrame(1)}
+                    aria-label="Mover quadro para direita"
+                    className="w-9 h-7 rounded-lg bg-slate-800/80 hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-200"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleDuplicateFrame}
+                    title="Duplicar quadro"
+                    aria-label="Duplicar quadro"
+                    className="w-9 h-7 rounded-lg bg-slate-800/80 hover:bg-slate-800 flex items-center justify-center text-slate-200"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={activeScene.frames.length <= 1}
+                    onClick={handleDeleteFrame}
+                    title="Excluir quadro"
+                    aria-label="Excluir quadro"
+                    className="w-9 h-7 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 hover:text-rose-400 disabled:opacity-30 flex items-center justify-center text-slate-300"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Modals & Sheets */}
+      <ColorBrushSheet
+        open={colorSheetOpen}
+        onClose={() => setColorSheetOpen(false)}
+        color={color}
+        onColorChange={handleColorSelect}
+        recentColors={preferences.recentColors}
+        strokeSize={strokeSize}
+        onStrokeSizeChange={setStrokeSize}
+        opacity={opacity}
+        onOpacityChange={setOpacity}
+        backgroundColor={activeScene.backgroundColor}
+        onBackgroundColorChange={(bg) => {
+          const nextScenes = draft.scenes.map((sc) =>
+            sc.id === activeScene.id ? { ...sc, backgroundColor: bg } : sc
+          );
+          persistDraft({ ...draft, scenes: nextScenes }, true);
+        }}
+      />
+
+      <StudioActionsSheet
+        open={actionsSheetOpen}
+        onClose={() => setActionsSheetOpen(false)}
+        project={draft}
+        currentFrameUrl={activeFrame.imageDataUrl}
+        onChangeArtworkMode={handleArtworkModeChange}
+        onExportPng={handleExportPng}
+        onExportGif={handleExportGif}
+        onExportWebm={handleExportWebm}
+        canVideo={canExportVideo()}
+        exportingLabel={exportingLabel}
+        onImportImageFile={handleImportFile}
+        availableCharacters={availableCharacters}
+        onStampCharacter={handleStampCharacter}
+      />
+
+      {/* Clear Canvas Confirmation */}
+      {confirmClearOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setConfirmClearOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm bg-[#111930] border border-slate-800 rounded-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-white">Limpar quadro atual?</h3>
+            <p className="text-sm text-slate-400">
+              Isso apaga os traços do {activeFrame.name}. Você ainda poderá desfazer logo em seguida.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmClearOpen(false)}
+                className="min-h-[44px] px-4 rounded-xl bg-slate-800 text-sm font-medium text-slate-200 hover:bg-slate-700"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  canvasHandleRef.current?.clearCanvas();
+                  setConfirmClearOpen(false);
+                }}
+                className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-semibold text-white"
+              >
+                Limpar quadro
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Theater Preview Overlay */}
+      {previewTheater && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-4 gap-5"
+          onClick={() => {
+            setIsPlaying(false);
+            setPreviewTheater(false);
+          }}
+        >
+          <div
+            className="relative max-w-3xl w-full aspect-[4/3] max-h-[75vh] rounded-2xl overflow-hidden border border-slate-700 shadow-2xl flex items-center justify-center"
+            style={{
+              backgroundColor:
+                activeScene.backgroundColor === 'transparent'
+                  ? '#0F172A'
+                  : activeScene.backgroundColor,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {activeFrame.imageDataUrl && (
+              <img
+                src={activeFrame.imageDataUrl}
+                alt={activeFrame.name}
+                className="w-full h-full object-contain"
+              />
+            )}
+          </div>
+          <div
+            className="flex items-center gap-3 bg-[#111930] border border-slate-800 rounded-2xl px-4 py-2.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setIsPlaying((p) => !p)}
+              className="min-h-[44px] px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-semibold text-white flex items-center gap-2"
+            >
+              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              <span>{isPlaying ? 'Pausar' : 'Reproduzir'}</span>
+            </button>
+            <span className="text-xs font-mono-nums text-slate-300">
+              Quadro {activeFrameIndex + 1}/{activeScene.frames.length} · {draft.fps} FPS
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setIsPlaying(false);
+                setPreviewTheater(false);
+              }}
+              className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium text-slate-200"
+            >
+              Fechar
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

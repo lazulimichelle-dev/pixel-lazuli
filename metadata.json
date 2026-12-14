@@ -1,0 +1,6 @@
+{
+  "name": "Pixel Lazúli",
+  "description": "Estúdio digital de desenho, personagens, animação 2D quadro a quadro e histórias animadas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

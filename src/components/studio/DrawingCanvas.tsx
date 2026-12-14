@@ -1,0 +1,666 @@
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { DrawingTool } from '../../types/studio';
+import { floodFillImageData, loadImage, rgbToHex } from '../../utils/canvasHelpers';
+
+export interface DrawingCanvasHandle {
+  undo: () => void;
+  redo: () => void;
+  clearCanvas: () => void;
+  importImageUrl: (url: string) => Promise<void>;
+  resetView: () => void;
+  zoomBy: (factor: number) => void;
+}
+
+interface DrawingCanvasProps {
+  frameId: string;
+  frameImageDataUrl: string;
+  prevFrameImageDataUrl?: string;
+  nextFrameImageDataUrl?: string;
+  onionSkinEnabled: boolean;
+  onionSkinPrevOpacity: number;
+  onionSkinNextOpacity: number;
+  width: number;
+  height: number;
+  backgroundColor: string;
+  tool: DrawingTool;
+  color: string;
+  strokeSize: number;
+  opacity: number;
+  isPlaying: boolean;
+  onFrameChange: (newDataUrl: string) => void;
+  onPickColor: (hex: string) => void;
+  onHistoryStateChange: (canUndo: boolean, canRedo: boolean) => void;
+  onZoomChange: (zoomPercent: number) => void;
+}
+
+interface Point {
+  x: number;
+  y: number;
+  pressure: number;
+}
+
+const MAX_HISTORY = 30;
+
+export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvasProps>(
+  function DrawingCanvas(
+    {
+      frameId,
+      frameImageDataUrl,
+      prevFrameImageDataUrl,
+      nextFrameImageDataUrl,
+      onionSkinEnabled,
+      onionSkinPrevOpacity,
+      onionSkinNextOpacity,
+      width,
+      height,
+      backgroundColor,
+      tool,
+      color,
+      strokeSize,
+      opacity,
+      isPlaying,
+      onFrameChange,
+      onPickColor,
+      onHistoryStateChange,
+      onZoomChange,
+    },
+    ref
+  ) {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+
+    // Viewport pan & zoom
+    const [zoom, setZoom] = useState(1);
+    const [pan, setPan] = useState({ x: 0, y: 0 });
+    const [spacePressed, setSpacePressed] = useState(false);
+
+    // History stacks per active frame
+    const historyRef = useRef<ImageData[]>([]);
+    const historyIdxRef = useRef<number>(-1);
+    const loadedFrameKeyRef = useRef<string>('');
+
+    // Active pointers for touch pinch-zoom & drawing
+    const pointersRef = useRef<Map<number, { clientX: number; clientY: number }>>(new Map());
+    const pinchStartRef = useRef<{
+      dist: number;
+      zoom: number;
+      midX: number;
+      midY: number;
+      panX: number;
+      panY: number;
+    } | null>(null);
+
+    const isDrawingRef = useRef(false);
+    const isPanningRef = useRef(false);
+    const panStartRef = useRef({ clientX: 0, clientY: 0, panX: 0, panY: 0 });
+    const pointsRef = useRef<Point[]>([]);
+    const shapeStartRef = useRef<Point | null>(null);
+    const snapshotBeforeStrokeRef = useRef<ImageData | null>(null);
+
+    const emitHistoryFlags = useCallback(() => {
+      onHistoryStateChange(
+        historyIdxRef.current > 0,
+        historyIdxRef.current >= 0 && historyIdxRef.current < historyRef.current.length - 1
+      );
+    }, [onHistoryStateChange]);
+
+    const pushHistory = useCallback(
+      (imgData: ImageData) => {
+        const sliced = historyRef.current.slice(0, historyIdxRef.current + 1);
+        sliced.push(imgData);
+        if (sliced.length > MAX_HISTORY) {
+          sliced.shift();
+        }
+        historyRef.current = sliced;
+        historyIdxRef.current = sliced.length - 1;
+        emitHistoryFlags();
+      },
+      [emitHistoryFlags]
+    );
+
+    const fitCanvasToContainer = useCallback(() => {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const padding = rect.width < 640 ? 24 : 56;
+      const availW = Math.max(120, rect.width - padding);
+      const availH = Math.max(120, rect.height - padding);
+      const fitScale = Math.min(availW / width, availH / height, 2.2);
+      const clamped = Math.max(0.2, Math.min(4, fitScale));
+      setZoom(clamped);
+      setPan({ x: 0, y: 0 });
+      onZoomChange(Math.round(clamped * 100));
+    }, [width, height, onZoomChange]);
+
+    // Auto-fit when container size or canvas dimensions change
+    useEffect(() => {
+      fitCanvasToContainer();
+      const container = containerRef.current;
+      if (!container || typeof ResizeObserver === 'undefined') return;
+      let firstRun = true;
+      const observer = new ResizeObserver(() => {
+        if (firstRun) {
+          firstRun = false;
+          fitCanvasToContainer();
+        }
+      });
+      observer.observe(container);
+      return () => observer.disconnect();
+    }, [fitCanvasToContainer]);
+
+    // Keyboard spacebar pan support on desktop
+    useEffect(() => {
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (
+          e.code === 'Space' &&
+          document.activeElement?.tagName !== 'INPUT' &&
+          document.activeElement?.tagName !== 'TEXTAREA'
+        ) {
+          e.preventDefault();
+          setSpacePressed(true);
+        }
+      };
+      const onKeyUp = (e: KeyboardEvent) => {
+        if (e.code === 'Space') setSpacePressed(false);
+      };
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
+      return () => {
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keyup', onKeyUp);
+      };
+    }, []);
+
+    // Load frame image onto main canvas whenever frameId or playback frame changes
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+
+      const key = `${frameId}::${isPlaying ? frameImageDataUrl.slice(0, 64) : 'edit'}`;
+      // Always redraw during playback, or when switching frames
+      if (!isPlaying && loadedFrameKeyRef.current === frameId) {
+        return;
+      }
+
+      let cancelled = false;
+      const load = async () => {
+        ctx.clearRect(0, 0, width, height);
+        if (frameImageDataUrl) {
+          try {
+            const img = await loadImage(frameImageDataUrl);
+            if (cancelled) return;
+            ctx.drawImage(img, 0, 0, width, height);
+          } catch {
+            // ignore
+          }
+        }
+        if (cancelled) return;
+
+        if (!isPlaying) {
+          loadedFrameKeyRef.current = frameId;
+          const initialSnap = ctx.getImageData(0, 0, width, height);
+          historyRef.current = [initialSnap];
+          historyIdxRef.current = 0;
+          emitHistoryFlags();
+        }
+      };
+
+      void load();
+      return () => {
+        cancelled = true;
+      };
+    }, [frameId, frameImageDataUrl, width, height, isPlaying, emitHistoryFlags]);
+
+    const commitCurrentCanvas = useCallback(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const url = canvas.toDataURL('image/png');
+      onFrameChange(url);
+    }, [onFrameChange]);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        undo: () => {
+          const canvas = canvasRef.current;
+          if (!canvas || historyIdxRef.current <= 0) return;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) return;
+          historyIdxRef.current -= 1;
+          ctx.putImageData(historyRef.current[historyIdxRef.current], 0, 0);
+          emitHistoryFlags();
+          commitCurrentCanvas();
+        },
+        redo: () => {
+          const canvas = canvasRef.current;
+          if (!canvas || historyIdxRef.current >= historyRef.current.length - 1) return;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) return;
+          historyIdxRef.current += 1;
+          ctx.putImageData(historyRef.current[historyIdxRef.current], 0, 0);
+          emitHistoryFlags();
+          commitCurrentCanvas();
+        },
+        clearCanvas: () => {
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) return;
+          ctx.clearRect(0, 0, width, height);
+          pushHistory(ctx.getImageData(0, 0, width, height));
+          commitCurrentCanvas();
+        },
+        importImageUrl: async (url: string) => {
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) return;
+          const img = await loadImage(url);
+          const scale = Math.min((width * 0.9) / img.width, (height * 0.9) / img.height, 1);
+          const dw = img.width * scale;
+          const dh = img.height * scale;
+          const dx = (width - dw) / 2;
+          const dy = (height - dh) / 2;
+          ctx.drawImage(img, dx, dy, dw, dh);
+          pushHistory(ctx.getImageData(0, 0, width, height));
+          commitCurrentCanvas();
+        },
+        resetView: () => {
+          fitCanvasToContainer();
+        },
+        zoomBy: (factor: number) => {
+          setZoom((prev) => {
+            const next = Math.max(0.2, Math.min(5, prev * factor));
+            onZoomChange(Math.round(next * 100));
+            return next;
+          });
+        },
+      }),
+      [width, height, commitCurrentCanvas, emitHistoryFlags, pushHistory, fitCanvasToContainer, onZoomChange]
+    );
+
+    const clientToCanvasPoint = (clientX: number, clientY: number, pressure: number): Point => {
+      const canvas = canvasRef.current;
+      if (!canvas) return { x: 0, y: 0, pressure };
+      const rect = canvas.getBoundingClientRect();
+      const x = ((clientX - rect.left) / rect.width) * width;
+      const y = ((clientY - rect.top) / rect.height) * height;
+      return { x, y, pressure };
+    };
+
+    const applyStrokeStyle = (ctx: CanvasRenderingContext2D, activeTool: DrawingTool, pressure = 0.5) => {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (activeTool === 'eraser') {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.strokeStyle = 'rgba(0,0,0,1)';
+        ctx.fillStyle = 'rgba(0,0,0,1)';
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = strokeSize * 1.4;
+      } else if (activeTool === 'pencil') {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = Math.max(0.15, opacity * 0.88);
+        const factor = pressure > 0 ? 0.65 + pressure * 0.7 : 1;
+        ctx.lineWidth = Math.max(1, strokeSize * 0.75 * factor);
+      } else if (activeTool === 'marker') {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = opacity;
+        ctx.lineWidth = strokeSize * 1.25;
+      } else {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = opacity;
+        const factor = pressure > 0 ? 0.5 + pressure : 1;
+        ctx.lineWidth = Math.max(1, strokeSize * factor);
+      }
+    };
+
+    const drawShapeOnCtx = (
+      ctx: CanvasRenderingContext2D,
+      activeTool: DrawingTool,
+      start: Point,
+      end: Point
+    ) => {
+      ctx.save();
+      applyStrokeStyle(ctx, activeTool, 0.5);
+      ctx.beginPath();
+      if (activeTool === 'line') {
+        ctx.moveTo(start.x, start.y);
+        ctx.lineTo(end.x, end.y);
+      } else if (activeTool === 'rect') {
+        ctx.rect(start.x, start.y, end.x - start.x, end.y - start.y);
+      } else if (activeTool === 'circle') {
+        const cx = (start.x + end.x) / 2;
+        const cy = (start.y + end.y) / 2;
+        const rx = Math.abs(end.x - start.x) / 2;
+        const ry = Math.abs(end.y - start.y) / 2;
+        ctx.ellipse(cx, cy, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
+      } else if (activeTool === 'triangle') {
+        const topX = (start.x + end.x) / 2;
+        ctx.moveTo(topX, start.y);
+        ctx.lineTo(end.x, end.y);
+        ctx.lineTo(start.x, end.y);
+        ctx.closePath();
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const drawSmoothPath = (ctx: CanvasRenderingContext2D, pts: Point[], activeTool: DrawingTool) => {
+      if (pts.length === 0) return;
+      ctx.save();
+      const latestPressure = pts[pts.length - 1].pressure;
+      applyStrokeStyle(ctx, activeTool, latestPressure);
+
+      if (pts.length === 1) {
+        ctx.beginPath();
+        ctx.arc(pts[0].x, pts[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const midX = (pts[i].x + pts[i + 1].x) / 2;
+        const midY = (pts[i].y + pts[i + 1].y) / 2;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineTo(last.x, last.y);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isPlaying) return;
+      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+      pointersRef.current.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+
+      // Two-finger pinch-to-zoom / pan
+      if (pointersRef.current.size === 2) {
+        // Cancel any single-finger accidental stroke start
+        if (isDrawingRef.current && snapshotBeforeStrokeRef.current) {
+          const canvas = canvasRef.current;
+          const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+          if (ctx) ctx.putImageData(snapshotBeforeStrokeRef.current, 0, 0);
+          isDrawingRef.current = false;
+          pointsRef.current = [];
+        }
+        const [p1, p2] = Array.from(pointersRef.current.values());
+        const dist = Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
+        const midX = (p1.clientX + p2.clientX) / 2;
+        const midY = (p1.clientY + p2.clientY) / 2;
+        pinchStartRef.current = {
+          dist: Math.max(1, dist),
+          zoom,
+          midX,
+          midY,
+          panX: pan.x,
+          panY: pan.y,
+        };
+        return;
+      }
+
+      if (pointersRef.current.size > 2) return;
+
+      // Pan mode or middle mouse button or spacebar
+      if (tool === 'pan' || spacePressed || e.button === 1) {
+        isPanningRef.current = true;
+        panStartRef.current = {
+          clientX: e.clientX,
+          clientY: e.clientY,
+          panX: pan.x,
+          panY: pan.y,
+        };
+        return;
+      }
+
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+
+      const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
+      const pt = clientToCanvasPoint(e.clientX, e.clientY, pressure);
+
+      if (tool === 'eyedropper') {
+        const px = Math.max(0, Math.min(width - 1, Math.floor(pt.x)));
+        const py = Math.max(0, Math.min(height - 1, Math.floor(pt.y)));
+        const pixel = ctx.getImageData(px, py, 1, 1).data;
+        if (pixel[3] > 10) {
+          onPickColor(rgbToHex(pixel[0], pixel[1], pixel[2]));
+        } else if (backgroundColor !== 'transparent') {
+          onPickColor(backgroundColor);
+        }
+        return;
+      }
+
+      if (tool === 'fill') {
+        const imgData = ctx.getImageData(0, 0, width, height);
+        const changed = floodFillImageData(imgData, pt.x, pt.y, color, Math.round(opacity * 255), 34);
+        if (changed) {
+          ctx.putImageData(imgData, 0, 0);
+          pushHistory(ctx.getImageData(0, 0, width, height));
+          commitCurrentCanvas();
+        }
+        return;
+      }
+
+      snapshotBeforeStrokeRef.current = ctx.getImageData(0, 0, width, height);
+      isDrawingRef.current = true;
+
+      if (tool === 'line' || tool === 'rect' || tool === 'circle' || tool === 'triangle') {
+        shapeStartRef.current = pt;
+      } else {
+        pointsRef.current = [pt];
+        drawSmoothPath(ctx, pointsRef.current, tool);
+      }
+    };
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (pointersRef.current.has(e.pointerId)) {
+        pointersRef.current.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+      }
+
+      // Two-finger pinch zoom & pan
+      if (pointersRef.current.size === 2 && pinchStartRef.current) {
+        const [p1, p2] = Array.from(pointersRef.current.values());
+        const dist = Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
+        const midX = (p1.clientX + p2.clientX) / 2;
+        const midY = (p1.clientY + p2.clientY) / 2;
+        const ratio = dist / pinchStartRef.current.dist;
+        const nextZoom = Math.max(0.2, Math.min(5, pinchStartRef.current.zoom * ratio));
+        setZoom(nextZoom);
+        onZoomChange(Math.round(nextZoom * 100));
+        setPan({
+          x: pinchStartRef.current.panX + (midX - pinchStartRef.current.midX),
+          y: pinchStartRef.current.panY + (midY - pinchStartRef.current.midY),
+        });
+        return;
+      }
+
+      if (isPanningRef.current) {
+        setPan({
+          x: panStartRef.current.panX + (e.clientX - panStartRef.current.clientX),
+          y: panStartRef.current.panY + (e.clientY - panStartRef.current.clientY),
+        });
+        return;
+      }
+
+      if (!isDrawingRef.current || isPlaying) return;
+
+      const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
+      const pt = clientToCanvasPoint(e.clientX, e.clientY, pressure);
+
+      if (
+        (tool === 'line' || tool === 'rect' || tool === 'circle' || tool === 'triangle') &&
+        shapeStartRef.current
+      ) {
+        const preview = previewCanvasRef.current;
+        const pCtx = preview?.getContext('2d');
+        if (pCtx && preview) {
+          pCtx.clearRect(0, 0, width, height);
+          drawShapeOnCtx(pCtx, tool, shapeStartRef.current, pt);
+        }
+        return;
+      }
+
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+      if (!ctx || !snapshotBeforeStrokeRef.current) return;
+
+      pointsRef.current.push(pt);
+      // Restore snapshot and redraw smooth quadratic stroke so opacity & curves stay clean
+      ctx.putImageData(snapshotBeforeStrokeRef.current, 0, 0);
+      drawSmoothPath(ctx, pointsRef.current, tool);
+    };
+
+    const finishPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+      pointersRef.current.delete(e.pointerId);
+      if (pointersRef.current.size < 2) {
+        pinchStartRef.current = null;
+      }
+
+      if (isPanningRef.current) {
+        isPanningRef.current = false;
+        return;
+      }
+
+      if (!isDrawingRef.current) return;
+      isDrawingRef.current = false;
+
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+
+      if (
+        (tool === 'line' || tool === 'rect' || tool === 'circle' || tool === 'triangle') &&
+        shapeStartRef.current
+      ) {
+        const pt = clientToCanvasPoint(e.clientX, e.clientY, 0.5);
+        drawShapeOnCtx(ctx, tool, shapeStartRef.current, pt);
+        shapeStartRef.current = null;
+        const pCtx = previewCanvasRef.current?.getContext('2d');
+        pCtx?.clearRect(0, 0, width, height);
+      }
+
+      pointsRef.current = [];
+      snapshotBeforeStrokeRef.current = null;
+      pushHistory(ctx.getImageData(0, 0, width, height));
+      commitCurrentCanvas();
+    };
+
+    const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+      if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > 0) {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.1 : 0.9;
+        setZoom((prev) => {
+          const next = Math.max(0.2, Math.min(5, prev * factor));
+          onZoomChange(Math.round(next * 100));
+          return next;
+        });
+      }
+    };
+
+    const cursorClass =
+      tool === 'pan' || spacePressed
+        ? 'cursor-grab active:cursor-grabbing'
+        : tool === 'eyedropper' || tool === 'fill'
+        ? 'cursor-crosshair'
+        : 'cursor-crosshair';
+
+    return (
+      <div
+        ref={containerRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishPointer}
+        onPointerCancel={finishPointer}
+        onWheel={handleWheel}
+        style={{ touchAction: 'none' }}
+        className={`relative w-full h-full overflow-hidden flex items-center justify-center select-none bg-[#070B16] dark:bg-[#070B16] ${cursorClass}`}
+      >
+        {/* Subtle studio stage dot-grid */}
+        <div
+          className="pointer-events-none absolute inset-0 opacity-20"
+          style={{
+            backgroundImage: 'radial-gradient(rgba(148, 163, 184, 0.35) 1px, transparent 1px)',
+            backgroundSize: '20px 20px',
+          }}
+        />
+
+        {/* Transformed paper & layers stack */}
+        <div
+          style={{
+            width: `${width}px`,
+            height: `${height}px`,
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transformOrigin: 'center center',
+          }}
+          className="relative shrink-0 shadow-[0_20px_60px_rgba(0,0,0,0.65)] ring-1 ring-blue-400/20 rounded-sm overflow-hidden transition-transform duration-75 ease-out will-change-transform"
+        >
+          {/* Paper Backdrop */}
+          <div
+            className={`absolute inset-0 ${backgroundColor === 'transparent' ? 'canvas-checkerboard' : ''}`}
+            style={backgroundColor !== 'transparent' ? { backgroundColor } : undefined}
+          />
+
+          {/* Onion Skin: Previous Frame (subtle sky-blue tint) */}
+          {onionSkinEnabled && !isPlaying && prevFrameImageDataUrl && (
+            <img
+              src={prevFrameImageDataUrl}
+              alt=""
+              draggable={false}
+              className="pointer-events-none absolute inset-0 w-full h-full object-contain"
+              style={{
+                opacity: onionSkinPrevOpacity,
+                filter: 'sepia(1) hue-rotate(175deg) saturate(2.4)',
+              }}
+            />
+          )}
+
+          {/* Onion Skin: Next Frame (subtle violet tint) */}
+          {onionSkinEnabled && !isPlaying && nextFrameImageDataUrl && (
+            <img
+              src={nextFrameImageDataUrl}
+              alt=""
+              draggable={false}
+              className="pointer-events-none absolute inset-0 w-full h-full object-contain"
+              style={{
+                opacity: onionSkinNextOpacity,
+                filter: 'sepia(1) hue-rotate(235deg) saturate(2.4)',
+              }}
+            />
+          )}
+
+          {/* Active Frame Canvas */}
+          <canvas
+            ref={canvasRef}
+            width={width}
+            height={height}
+            className="absolute inset-0 w-full h-full block"
+          />
+
+          {/* Shape Preview Overlay Canvas */}
+          <canvas
+            ref={previewCanvasRef}
+            width={width}
+            height={height}
+            className="pointer-events-none absolute inset-0 w-full h-full block"
+          />
+        </div>
+      </div>
+    );
+  }
+);
