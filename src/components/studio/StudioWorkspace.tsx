@@ -389,50 +389,51 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     persistDraft({ ...draft, scenes: nextScenes }, immediate);
   };
 
-  // Move/rotate a parent layer while carrying all linked child layers with it.
-  // Every pose is stored in the active frame, so each timeline frame can keep its own pose.
+  const getElementWorldPoint = (element: SceneElement, pointId?: string) => {
+    const point = element.rigPoints?.find((item) => item.id === pointId);
+    const px = element.pivotX ?? 0.5;
+    const py = element.pivotY ?? 0.5;
+    const pointX = point?.x ?? px;
+    const pointY = point?.y ?? py;
+    const originX = element.x + px * element.width;
+    const originY = element.y + py * element.height;
+    const localX = (pointX - px) * element.width;
+    const localY = (pointY - py) * element.height;
+    const angle = (element.rotation * Math.PI) / 180;
+    return {
+      x: originX + localX * Math.cos(angle) - localY * Math.sin(angle),
+      y: originY + localX * Math.sin(angle) + localY * Math.cos(angle),
+    };
+  };
+
+  // Move/rotate a parent while keeping each child pivot attached to a chosen
+  // joint on that parent. Descendants follow recursively (shoulder -> arm -> forearm -> hand).
   const transformElementWithChildren = (id: string, patch: Partial<SceneElement>) => {
     const root = sceneElements.find((element) => element.id === id);
     if (!root) return;
     const nextById = new Map<string, SceneElement>();
     const updatedRoot = { ...root, ...patch };
     nextById.set(id, updatedRoot);
-
-    const oldPivot = {
-      x: root.x + (root.pivotX ?? 0.5) * root.width,
-      y: root.y + (root.pivotY ?? 0.5) * root.height,
-    };
-    const newPivot = {
-      x: updatedRoot.x + (updatedRoot.pivotX ?? 0.5) * updatedRoot.width,
-      y: updatedRoot.y + (updatedRoot.pivotY ?? 0.5) * updatedRoot.height,
-    };
     const deltaAngle = ((updatedRoot.rotation - root.rotation) * Math.PI) / 180;
-    const carryChildren = (parentId: string, parentOldPivot: { x: number; y: number }, parentNewPivot: { x: number; y: number }, angle: number, depth: number) => {
+
+    const carryChildren = (oldParent: SceneElement, newParent: SceneElement, angle: number, depth: number) => {
       if (depth > sceneElements.length) return;
-      const c = Math.cos(angle);
-      const sn = Math.sin(angle);
-      const tx = parentNewPivot.x - parentOldPivot.x;
-      const ty = parentNewPivot.y - parentOldPivot.y;
-      sceneElements.filter((element) => element.parentId === parentId).forEach((child) => {
-        const childPivotX = child.x + (child.pivotX ?? 0.5) * child.width;
-        const childPivotY = child.y + (child.pivotY ?? 0.5) * child.height;
-        const rx = childPivotX - parentOldPivot.x;
-        const ry = childPivotY - parentOldPivot.y;
-        const movedPivot = {
-          x: parentOldPivot.x + rx * c - ry * sn + tx,
-          y: parentOldPivot.y + rx * sn + ry * c + ty,
-        };
+      sceneElements.filter((element) => element.parentId === oldParent.id).forEach((child) => {
+        const oldAttachment = getElementWorldPoint(oldParent, child.parentJointId);
+        const newAttachment = getElementWorldPoint(newParent, child.parentJointId);
+        const childPivotX = child.pivotX ?? 0.5;
+        const childPivotY = child.pivotY ?? 0.5;
         const movedChild: SceneElement = {
           ...child,
-          x: movedPivot.x - (child.pivotX ?? 0.5) * child.width,
-          y: movedPivot.y - (child.pivotY ?? 0.5) * child.height,
+          x: newAttachment.x - childPivotX * child.width,
+          y: newAttachment.y - childPivotY * child.height,
           rotation: child.rotation + (angle * 180) / Math.PI,
         };
         nextById.set(child.id, movedChild);
-        carryChildren(child.id, { x: childPivotX, y: childPivotY }, movedPivot, angle, depth + 1);
+        carryChildren(child, movedChild, angle, depth + 1);
       });
     };
-    carryChildren(id, oldPivot, newPivot, deltaAngle, 0);
+    carryChildren(root, updatedRoot, deltaAngle, 0);
 
     const nextElements = sceneElements.map((element) => nextById.get(element.id) || element);
     const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
@@ -444,6 +445,11 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const setSelectedElementParent = (parentId: string) => {
     if (!selectedElement) return;
+    if (!parentId) {
+      updateSceneElement(selectedElement.id, { parentId: undefined, parentJointId: undefined }, true);
+      showToast('Ligação removida. A camada voltou a ser independente.');
+      return;
+    }
     if (parentId === selectedElement.id) {
       showToast('Uma camada não pode ser filha dela mesma.');
       return;
@@ -456,8 +462,34 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       }
       cursor = sceneElements.find((element) => element.id === cursor?.parentId);
     }
-    updateSceneElement(selectedElement.id, { parentId: parentId || undefined }, true);
-    showToast(parentId ? 'Parte conectada: ela acompanhará o movimento do elemento principal.' : 'Ligação removida. A camada voltou a ser independente.');
+    const parent = sceneElements.find((element) => element.id === parentId);
+    if (!parent) return;
+    const firstJoint = parent.rigPoints?.find((point) => point.kind !== 'deform');
+    const attachment = getElementWorldPoint(parent, firstJoint?.id);
+    const childPivotX = selectedElement.pivotX ?? 0.5;
+    const childPivotY = selectedElement.pivotY ?? 0.5;
+    updateSceneElement(selectedElement.id, {
+      parentId,
+      parentJointId: firstJoint?.id,
+      x: attachment.x - childPivotX * selectedElement.width,
+      y: attachment.y - childPivotY * selectedElement.height,
+    }, true);
+    showToast('Parte conectada ao ponto principal. Ela acompanhará a articulação.');
+  };
+
+  const setSelectedElementParentJoint = (pointId: string) => {
+    if (!selectedElement?.parentId) return;
+    const parent = sceneElements.find((element) => element.id === selectedElement.parentId);
+    if (!parent) return;
+    const attachment = getElementWorldPoint(parent, pointId || undefined);
+    const childPivotX = selectedElement.pivotX ?? 0.5;
+    const childPivotY = selectedElement.pivotY ?? 0.5;
+    updateSceneElement(selectedElement.id, {
+      parentJointId: pointId || undefined,
+      x: attachment.x - childPivotX * selectedElement.width,
+      y: attachment.y - childPivotY * selectedElement.height,
+    }, true);
+    showToast(pointId ? 'Parte presa à articulação escolhida.' : 'Parte presa ao pivô principal.');
   };
 
   const addRigPoint = () => {
@@ -898,7 +930,17 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                             <option value="">Sem elemento principal (independente)</option>
                             {sceneElements.filter((element) => element.id !== selectedElement.id).map((element) => <option key={element.id} value={element.id}>{element.name}</option>)}
                           </select>
-                          {selectedElement.parentId && <p className="text-[10px] text-emerald-300">Parte conectada. O vínculo é salvo neste quadro e pode ser ajustado em cada quadro da animação.</p>}
+                          {selectedElement.parentId && (
+                            <>
+                              <label className="block text-[10px] text-slate-400">Articulação de conexão no elemento principal
+                                <select aria-label="Articulação de conexão" value={selectedElement.parentJointId || ''} onChange={(event) => setSelectedElementParentJoint(event.target.value)} className="mt-1 w-full rounded bg-slate-900 border border-slate-700 px-2 py-2 text-xs text-white">
+                                  <option value="">Pivô principal</option>
+                                  {(sceneElements.find((element) => element.id === selectedElement.parentId)?.rigPoints || []).filter((point) => point.kind !== 'deform').map((point) => <option key={point.id} value={point.id}>{point.name}</option>)}
+                                </select>
+                              </label>
+                              <p className="text-[10px] text-emerald-300">O pivô desta parte fica preso à articulação escolhida. Ao girar o elemento principal, esta parte acompanha o ponto de conexão.</p>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>
