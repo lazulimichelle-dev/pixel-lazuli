@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Cloud, LogIn, LogOut, RefreshCw, ShieldCheck, UserPlus, X } from 'lucide-react';
 import type { StudioProject } from '../../types/studio';
@@ -36,7 +36,7 @@ export function AccountPanel({ projects, onRestore }: Props) {
     };
   }, []);
 
-  async function submitAuth(event: React.FormEvent<HTMLFormElement>) {
+  async function submitAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase) return;
     setBusy(true); setError(''); setMessage('');
