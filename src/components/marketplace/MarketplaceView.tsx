@@ -15,9 +15,9 @@ type MarketItem = {
 };
 
 const ITEMS: MarketItem[] = [
-  { id: 'lapis-aprendiz', name: 'Lápis, o Aprendiz', creator: 'Pixel Lazúli', category: 'Personagens', description: 'Personagem demonstrativo em estilo vetorial, pronto para abrir como projeto editável.', tag: 'Gratuito', color: 'from-blue-500 to-indigo-800', emoji: '💧', usable: true },
-  { id: 'nina-estrela', name: 'Nina Estrela', creator: 'Pixel Lazúli', category: 'Personagens', description: 'Personagem demonstrativo para experimentar o fluxo de criação.', tag: 'Gratuito', color: 'from-fuchsia-500 to-violet-800', emoji: '⭐', usable: true },
-  { id: ' robo-tico', name: 'Tico Robô', creator: 'Pixel Lazúli', category: 'Personagens', description: 'Um pequeno robô companheiro para suas histórias.', tag: 'Gratuito', color: 'from-cyan-500 to-slate-800', emoji: '🤖', usable: true },
+  { id: 'lapis-aprendiz', name: 'Lápis, o Aprendiz', creator: 'Pixel Lazúli', category: 'Personagens', description: 'Personagem em arte SVG inserido como elemento independente. Pode mover, redimensionar e girar; as partes internas ainda não são camadas separadas.', tag: 'Gratuito', color: 'from-blue-500 to-indigo-800', emoji: '💧', usable: true },
+  { id: 'nina-estrela', name: 'Nina Estrela', creator: 'Pixel Lazúli', category: 'Personagens', description: 'Personagem em arte SVG como elemento independente, pronto para compor sua cena.', tag: 'Gratuito', color: 'from-fuchsia-500 to-violet-800', emoji: '⭐', usable: true },
+  { id: 'robo-tico', name: 'Tico Robô', creator: 'Pixel Lazúli', category: 'Personagens', description: 'Um pequeno robô companheiro para suas histórias.', tag: 'Gratuito', color: 'from-cyan-500 to-slate-800', emoji: '🤖', usable: true },
   { id: 'luna-raposa', name: 'Luna Raposa', creator: 'Pixel Lazúli', category: 'Personagens', description: 'Uma raposinha curiosa para aventuras na floresta.', tag: 'Gratuito', color: 'from-orange-400 to-rose-700', emoji: '🦊', usable: true },
   { id: 'astro-nino', name: 'Astro Nino', creator: 'Pixel Lazúli', category: 'Personagens', description: 'Pequeno explorador espacial com grandes sonhos.', tag: 'Gratuito', color: 'from-indigo-500 to-slate-950', emoji: '👨‍🚀', usable: true },
   { id: 'pipo-dragao', name: 'Pipo Dragão', creator: 'Pixel Lazúli', category: 'Personagens', description: 'Dragãozinho amigável que adora fazer amigos.', tag: 'Gratuito', color: 'from-emerald-400 to-teal-900', emoji: '🐉', usable: true },
