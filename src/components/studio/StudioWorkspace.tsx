@@ -407,11 +407,6 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       y: updatedRoot.y + (updatedRoot.pivotY ?? 0.5) * updatedRoot.height,
     };
     const deltaAngle = ((updatedRoot.rotation - root.rotation) * Math.PI) / 180;
-    const cos = Math.cos(deltaAngle);
-    const sin = Math.sin(deltaAngle);
-    const dx = newPivot.x - oldPivot.x;
-    const dy = newPivot.y - oldPivot.y;
-
     const carryChildren = (parentId: string, parentOldPivot: { x: number; y: number }, parentNewPivot: { x: number; y: number }, angle: number, depth: number) => {
       if (depth > sceneElements.length) return;
       const c = Math.cos(angle);
