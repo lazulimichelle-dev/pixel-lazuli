@@ -568,14 +568,16 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   };
 
   const removeSceneElement = (id: string) => {
+    const nextElements = sceneElements
+      .filter((element) => element.id !== id)
+      .map((element) => element.parentId === id ? { ...element, parentId: undefined, parentJointId: undefined } : element);
     const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
       ...scene,
-      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
-        ...frame, elements: (frame.elements || []).filter((element) => element.id !== id),
-      })),
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({ ...frame, elements: nextElements })),
     }));
     persistDraft({ ...draft, scenes: nextScenes }, true);
-    showToast('Camada removida');
+    if (selectedElementId === id) setSelectedElementId(null);
+    showToast('Camada removida. As partes filhas foram liberadas.');
   };
 
   const handleExportPng = async (includeBg: boolean) => {
@@ -1426,9 +1428,28 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               <img
                 src={activeFrame.imageDataUrl}
                 alt={activeFrame.name}
-                className="w-full h-full object-contain"
+                className="absolute inset-0 w-full h-full object-contain"
               />
             )}
+            {(activeFrame.elements || []).filter((element) => element.visible).map((element) => (
+              <img
+                key={element.id}
+                src={element.imageDataUrl}
+                alt={element.name}
+                draggable={false}
+                className="pointer-events-none absolute"
+                style={{
+                  left: `${(element.x / draft.width) * 100}%`,
+                  top: `${(element.y / draft.height) * 100}%`,
+                  width: `${(element.width / draft.width) * 100}%`,
+                  height: `${(element.height / draft.height) * 100}%`,
+                  opacity: element.opacity,
+                  transform: `rotate(${element.rotation}deg)`,
+                  transformOrigin: `${(element.pivotX ?? 0.5) * 100}% ${(element.pivotY ?? 0.5) * 100}%`,
+                  objectFit: 'contain',
+                }}
+              />
+            ))}
           </div>
           <div
             className="flex items-center gap-3 bg-[#111930] border border-slate-800 rounded-2xl px-4 py-2.5"
