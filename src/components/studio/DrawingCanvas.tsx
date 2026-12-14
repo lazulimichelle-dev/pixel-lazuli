@@ -701,7 +701,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               src={item.imageDataUrl}
               alt={item.name}
               draggable={false}
-              className="pointer-events-none absolute"
+              className={`pointer-events-none absolute ${selectedElementId === item.id ? 'ring-2 ring-blue-400 ring-offset-1 ring-offset-transparent' : ''}`}
               style={{
                 left: item.x,
                 top: item.y,
