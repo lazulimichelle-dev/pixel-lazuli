@@ -36,6 +36,7 @@ import { StoriesView } from './components/stories/StoriesView';
 import { LibraryView } from './components/library/LibraryView';
 import { MarketplaceView } from './components/marketplace/MarketplaceView';
 import { NewProjectModal } from './components/modals/NewProjectModal';
+import { AccountPanel } from './components/auth/AccountPanel';
 
 type FilterTab = 'all' | ProjectCategory;
 
@@ -423,6 +424,7 @@ export default function App() {
             >Lazúli Market</button>
           </nav>
 
+          <AccountPanel projects={projects} onRestore={handleImportBackup} />
           <button
             type="button"
             onClick={() => {
