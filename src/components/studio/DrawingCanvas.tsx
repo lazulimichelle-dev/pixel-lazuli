@@ -15,6 +15,9 @@ interface DrawingCanvasProps {
   frameId: string;
   frameImageDataUrl: string;
   sceneElements?: SceneElement[];
+  selectedElementId?: string | null;
+  onSelectElement?: (id: string | null) => void;
+  onMoveElement?: (id: string, x: number, y: number) => void;
   prevFrameImageDataUrl?: string;
   nextFrameImageDataUrl?: string;
   onionSkinEnabled: boolean;
@@ -49,6 +52,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       frameId,
       frameImageDataUrl,
       sceneElements = [],
+      selectedElementId = null,
+      onSelectElement,
+      onMoveElement,
       prevFrameImageDataUrl,
       nextFrameImageDataUrl,
       onionSkinEnabled,
@@ -101,6 +107,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const pointsRef = useRef<Point[]>([]);
     const shapeStartRef = useRef<Point | null>(null);
     const snapshotBeforeStrokeRef = useRef<ImageData | null>(null);
+    const dragElementRef = useRef<{ pointerId: number; id: string; lastX: number; lastY: number } | null>(null);
 
     const emitHistoryFlags = useCallback(() => {
       onHistoryStateChange(
@@ -457,6 +464,17 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
       const pt = clientToCanvasPoint(e.clientX, e.clientY, pressure);
 
+      if (tool === 'select') {
+        const hit = [...sceneElements].reverse().find((item) =>
+          item.visible && pt.x >= item.x && pt.x <= item.x + item.width && pt.y >= item.y && pt.y <= item.y + item.height
+        );
+        onSelectElement?.(hit?.id || null);
+        if (hit && !hit.locked) {
+          dragElementRef.current = { pointerId: e.pointerId, id: hit.id, lastX: pt.x, lastY: pt.y };
+        }
+        return;
+      }
+
       if (tool === 'eyedropper') {
         const px = Math.max(0, Math.min(width - 1, Math.floor(pt.x)));
         const py = Math.max(0, Math.min(height - 1, Math.floor(pt.y)));
@@ -513,6 +531,15 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         return;
       }
 
+      if (dragElementRef.current?.pointerId === e.pointerId) {
+        const pt = clientToCanvasPoint(e.clientX, e.clientY, 0.5);
+        const drag = dragElementRef.current;
+        onMoveElement?.(drag.id, pt.x - drag.lastX, pt.y - drag.lastY);
+        drag.lastX = pt.x;
+        drag.lastY = pt.y;
+        return;
+      }
+
       if (isPanningRef.current) {
         setPan({
           x: panStartRef.current.panX + (e.clientX - panStartRef.current.clientX),
@@ -555,6 +582,11 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         pinchStartRef.current = null;
       }
 
+      if (dragElementRef.current?.pointerId === e.pointerId) {
+        dragElementRef.current = null;
+        return;
+      }
+
       if (isPanningRef.current) {
         isPanningRef.current = false;
         return;
@@ -591,6 +623,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       pointersRef.current.delete(e.pointerId);
       pointersRef.current.clear();
       pinchStartRef.current = null;
+      dragElementRef.current = null;
       isDrawingRef.current = false;
       isPanningRef.current = false;
       pointsRef.current = [];
@@ -668,7 +701,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               src={item.imageDataUrl}
               alt={item.name}
               draggable={false}
-              className="pointer-events-none absolute"
+              className={`pointer-events-none absolute ${selectedElementId === item.id ? 'ring-2 ring-blue-400 ring-offset-1 ring-offset-transparent' : ''}`}
               style={{
                 left: item.x,
                 top: item.y,

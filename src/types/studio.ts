@@ -7,6 +7,7 @@ export type ProjectCategory = 'drawing' | 'animation' | 'character' | 'story';
 export type ArtworkMode = 'original' | 'ai-assisted';
 
 export type DrawingTool =
+  | 'select'
   | 'pencil'
   | 'brush'
   | 'marker'

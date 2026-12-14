@@ -15,6 +15,7 @@ import {
   Layers,
   Maximize2,
   Minus,
+  Move,
   PaintBucket,
   Pause,
   Pen,
@@ -62,6 +63,7 @@ interface StudioWorkspaceProps {
 }
 
 const TOOL_ITEMS: { id: DrawingTool; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'select', label: 'Selecionar / mover', icon: Move },
   { id: 'brush', label: 'Pincel', icon: Pen },
   { id: 'pencil', label: 'Lápis', icon: Pencil },
   { id: 'marker', label: 'Marcador', icon: Minus },
@@ -368,7 +370,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     await addSceneElement(imageDataUrl, 'Personagem do Market', 'character');
   };
 
-  const updateSceneElement = (id: string, patch: Partial<SceneElement>) => {
+  const updateSceneElement = (id: string, patch: Partial<SceneElement>, immediate = true) => {
     const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
       ...scene,
       frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
@@ -376,7 +378,21 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         elements: (frame.elements || []).map((element) => element.id === id ? { ...element, ...patch } : element),
       })),
     }));
+    persistDraft({ ...draft, scenes: nextScenes }, immediate);
+  };
+
+  const moveSceneElementToEdge = (id: string, edge: 'back' | 'front') => {
+    const items = [...sceneElements];
+    const index = items.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const [element] = items.splice(index, 1);
+    if (edge === 'back') items.unshift(element); else items.push(element);
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({ ...frame, elements: items })),
+    }));
     persistDraft({ ...draft, scenes: nextScenes }, true);
+    setSelectedElementId(id);
   };
 
   const moveSceneElement = (id: string, direction: -1 | 1) => {
@@ -661,6 +677,12 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               frameId={activeFrame.id}
               frameImageDataUrl={activeFrame.imageDataUrl}
               sceneElements={sceneElements}
+              selectedElementId={selectedElementId}
+              onSelectElement={setSelectedElementId}
+              onMoveElement={(id, dx, dy) => {
+                const item = sceneElements.find((element) => element.id === id);
+                if (item) updateSceneElement(id, { x: Math.max(0, Math.min(draft.width - item.width, item.x + dx)), y: Math.max(0, Math.min(draft.height - item.height, item.y + dy)) }, false);
+              }}
               stabilizer={stabilizer}
               prevFrameImageDataUrl={prevFrame?.imageDataUrl}
               nextFrameImageDataUrl={nextFrame?.imageDataUrl}
@@ -713,8 +735,10 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                             <button type="button" title={element.locked ? 'Desbloquear' : 'Bloquear'} onClick={() => updateSceneElement(element.id, { locked: !element.locked })} className="rounded p-1 text-slate-300 hover:bg-slate-700">{element.locked ? '🔒' : '🔓'}</button>
                           </div>
                           <div className="mt-1 flex items-center gap-1">
-                            <button type="button" onClick={() => moveSceneElement(element.id, -1)} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">Enviar para trás</button>
-                            <button type="button" onClick={() => moveSceneElement(element.id, 1)} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">Trazer à frente</button>
+                            <button type="button" onClick={() => moveSceneElement(element.id, -1)} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">− Camada</button>
+                            <button type="button" onClick={() => moveSceneElement(element.id, 1)} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">+ Camada</button>
+                            <button type="button" onClick={() => moveSceneElementToEdge(element.id, 'back')} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">Fundo</button>
+                            <button type="button" onClick={() => moveSceneElementToEdge(element.id, 'front')} className="rounded bg-slate-800 px-2 py-1 text-[10px] text-slate-300">Topo</button>
                             <button type="button" onClick={() => removeSceneElement(element.id)} className="ml-auto rounded p-1 text-rose-300 hover:bg-rose-500/10"><Trash2 className="h-3.5 w-3.5" /></button>
                           </div>
                         </div>
@@ -725,7 +749,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                     <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
                       <p className="text-xs font-semibold text-slate-200">Ajustar: {selectedElement.name}</p>
                       {([{label:'Horizontal',key:'x',min:0,max:draft.width},{label:'Vertical',key:'y',min:0,max:draft.height},{label:'Largura',key:'width',min:20,max:draft.width},{label:'Altura',key:'height',min:20,max:draft.height},{label:'Rotação',key:'rotation',min:-180,max:180},{label:'Opacidade',key:'opacity',min:0,max:1}] as const).map((control) => (
-                        <label key={control.key} className="block text-[11px] text-slate-400">{control.label}
+                        <label key={control.key} className="block text-[11px] text-slate-400">{control.label}{control.key === 'opacity' ? ` · ${Math.round(selectedElement.opacity * 100)}%` : ''}
                           <input type="range" min={control.min} max={control.max} step={control.key === 'opacity' ? 0.05 : 1} value={selectedElement[control.key]} disabled={selectedElement.locked} onChange={(event) => updateSceneElement(selectedElement.id, { [control.key]: Number(event.target.value) })} className="mt-1 w-full accent-blue-500 disabled:opacity-30" />
                         </label>
                       ))}
