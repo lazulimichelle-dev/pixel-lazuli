@@ -13,7 +13,7 @@ Use only the publishable key in the browser. Never use `service_role`, `sb_secre
 
 ## Authentication
 
-The account panel supports email/password sign-up, sign-in, password recovery, and sign-out. If email confirmation is enabled in Supabase Auth, new users must confirm their address before signing in. Configure the allowed site URL and redirect URLs in Authentication → URL Configuration for the actual app URL.
+The account panel supports email/password sign-up, sign-in, password recovery, and sign-out. Sign-up confirmation and password recovery explicitly return to the app origin (`window.location.origin`). If email confirmation is enabled in Supabase Auth, new users must confirm their address before signing in. In Authentication → URL Configuration, set the Site URL to `https://pixellazuli.ai.studio/` and add that exact URL to the Redirect URLs allow list. If you later use another permanent app domain, update both the Site URL and allow list.
 
 ## Cloud backup
 
