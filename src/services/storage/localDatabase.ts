@@ -2,10 +2,20 @@ import { StudioPreferences, StudioProject } from '../../types/studio';
 import { createId } from '../../utils/canvasHelpers';
 
 const DB_NAME = 'pixel_lazuli_studio_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_PROJECTS = 'projects';
 const PREFS_KEY = 'pixel_lazuli_prefs_v1';
 const SEEDED_KEY = 'pixel_lazuli_seeded_v1';
+const LEGACY_OWNER = 'legacy';
+type StoredStudioProject = StudioProject & { ownerId: string };
+
+function ownerScope(ownerId: string | null): string {
+  return ownerId || 'guest';
+}
+
+function scopedKey(base: string, ownerId: string | null): string {
+  return ownerId ? `${base}:${ownerId}` : base;
+}
 
 export const DEFAULT_PREFERENCES: StudioPreferences = {
   theme: 'dark',
@@ -33,20 +43,33 @@ function openDb(): Promise<IDBDatabase> {
         const store = db.createObjectStore(STORE_PROJECTS, { keyPath: 'id' });
         store.createIndex('updatedAt', 'updatedAt', { unique: false });
       }
+      const store = request.transaction!.objectStore(STORE_PROJECTS);
+      if (!store.indexNames.contains('ownerId')) {
+        store.createIndex('ownerId', 'ownerId', { unique: false });
+      }
+      const cursorRequest = store.openCursor();
+      cursorRequest.onsuccess = () => {
+        const cursor = cursorRequest.result;
+        if (!cursor) return;
+        const record = cursor.value as Partial<StoredStudioProject>;
+        if (!record.ownerId) cursor.update({ ...record, ownerId: LEGACY_OWNER });
+        cursor.continue();
+      };
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-export async function listAllProjects(): Promise<StudioProject[]> {
+export async function listAllProjects(ownerId: string | null = null): Promise<StudioProject[]> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_PROJECTS, 'readonly');
     const store = tx.objectStore(STORE_PROJECTS);
-    const req = store.getAll();
+    const req = store.index('ownerId').getAll(ownerScope(ownerId));
     req.onsuccess = () => {
-      const items = (req.result as StudioProject[]) || [];
+      const records = (req.result as StoredStudioProject[]) || [];
+      const items = records.map(({ ownerId: _ownerId, ...project }) => project as StudioProject);
       items.sort((a, b) => b.updatedAt - a.updatedAt);
       resolve(items);
     };
@@ -54,7 +77,7 @@ export async function listAllProjects(): Promise<StudioProject[]> {
   });
 }
 
-export async function saveProject(project: StudioProject): Promise<StudioProject> {
+export async function saveProject(project: StudioProject, ownerId: string | null = null): Promise<StudioProject> {
   const db = await openDb();
   const updated: StudioProject = {
     ...project,
@@ -63,24 +86,28 @@ export async function saveProject(project: StudioProject): Promise<StudioProject
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_PROJECTS, 'readwrite');
     const store = tx.objectStore(STORE_PROJECTS);
-    const req = store.put(updated);
+    const req = store.put({ ...updated, ownerId: ownerScope(ownerId) } satisfies StoredStudioProject);
     req.onsuccess = () => resolve(updated);
     req.onerror = () => reject(req.error);
   });
 }
 
-export async function deleteProjectById(id: string): Promise<void> {
+export async function deleteProjectById(id: string, ownerId: string | null = null): Promise<void> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_PROJECTS, 'readwrite');
     const store = tx.objectStore(STORE_PROJECTS);
-    const req = store.delete(id);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    const req = store.get(id);
+    req.onsuccess = () => {
+      const record = req.result as StoredStudioProject | undefined;
+      if (record?.ownerId === ownerScope(ownerId)) store.delete(id);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
   });
 }
 
-export async function duplicateProject(project: StudioProject): Promise<StudioProject> {
+export async function duplicateProject(project: StudioProject, ownerId: string | null = null): Promise<StudioProject> {
   const now = Date.now();
   const cloned: StudioProject = {
     ...JSON.parse(JSON.stringify(project)),
@@ -89,12 +116,12 @@ export async function duplicateProject(project: StudioProject): Promise<StudioPr
     createdAt: now,
     updatedAt: now,
   };
-  return saveProject(cloned);
+  return saveProject(cloned, ownerId);
 }
 
-export function loadPreferences(): StudioPreferences {
+export function loadPreferences(ownerId: string | null = null): StudioPreferences {
   try {
-    const raw = localStorage.getItem(PREFS_KEY);
+    const raw = localStorage.getItem(scopedKey(PREFS_KEY, ownerId));
     if (!raw) return DEFAULT_PREFERENCES;
     return { ...DEFAULT_PREFERENCES, ...JSON.parse(raw) };
   } catch {
@@ -102,9 +129,9 @@ export function loadPreferences(): StudioPreferences {
   }
 }
 
-export function savePreferences(prefs: StudioPreferences): void {
+export function savePreferences(prefs: StudioPreferences, ownerId: string | null = null): void {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    localStorage.setItem(scopedKey(PREFS_KEY, ownerId), JSON.stringify(prefs));
   } catch {
     // Ignore quota errors on preferences
   }
@@ -262,9 +289,45 @@ function drawCharacterPose(width: number, height: number, expression: 'happy' | 
   return canvas.toDataURL('image/png');
 }
 
-export async function ensureStarterProjects(): Promise<StudioProject[]> {
-  const existing = await listAllProjects();
-  if (existing.length > 0 || localStorage.getItem(SEEDED_KEY) === '1') {
+
+/** Lists projects created before account isolation; they remain in a separate legacy area until claimed. */
+export async function listLegacyProjects(): Promise<StudioProject[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_PROJECTS, 'readonly');
+    const req = tx.objectStore(STORE_PROJECTS).index('ownerId').getAll(LEGACY_OWNER);
+    req.onsuccess = () => {
+      const records = (req.result as StoredStudioProject[]) || [];
+      resolve(records.map(({ ownerId: _ownerId, ...project }) => project as StudioProject));
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/** Explicitly transfers legacy projects to the signed-in user; no project is moved automatically. */
+export async function claimLegacyProjects(ownerId: string): Promise<number> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_PROJECTS, 'readwrite');
+    const store = tx.objectStore(STORE_PROJECTS);
+    const req = store.index('ownerId').getAll(LEGACY_OWNER);
+    let count = 0;
+    req.onsuccess = () => {
+      for (const record of (req.result as StoredStudioProject[]) || []) {
+        store.put({ ...record, ownerId });
+        count += 1;
+      }
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve(count);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function ensureStarterProjects(ownerId: string | null = null): Promise<StudioProject[]> {
+  const existing = await listAllProjects(ownerId);
+  const seededKey = scopedKey(SEEDED_KEY, ownerId);
+  if (existing.length > 0 || localStorage.getItem(seededKey) === '1') {
     return existing;
   }
 
@@ -352,9 +415,9 @@ export async function ensureStarterProjects(): Promise<StudioProject[]> {
     updatedAt: now - 3600_000,
   };
 
-  await saveProject(animProject);
-  await saveProject(charProject);
-  localStorage.setItem(SEEDED_KEY, '1');
+  await saveProject(animProject, ownerId);
+  await saveProject(charProject, ownerId);
+  localStorage.setItem(seededKey, '1');
 
-  return listAllProjects();
+  return listAllProjects(ownerId);
 }
