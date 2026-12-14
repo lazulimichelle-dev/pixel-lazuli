@@ -468,12 +468,12 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     const attachment = getElementWorldPoint(parent, firstJoint?.id);
     const childPivotX = selectedElement.pivotX ?? 0.5;
     const childPivotY = selectedElement.pivotY ?? 0.5;
-    updateSceneElement(selectedElement.id, {
+    transformElementWithChildren(selectedElement.id, {
       parentId,
       parentJointId: firstJoint?.id,
       x: attachment.x - childPivotX * selectedElement.width,
       y: attachment.y - childPivotY * selectedElement.height,
-    }, true);
+    });
     showToast('Parte conectada ao ponto principal. Ela acompanhará a articulação.');
   };
 
@@ -484,11 +484,11 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     const attachment = getElementWorldPoint(parent, pointId || undefined);
     const childPivotX = selectedElement.pivotX ?? 0.5;
     const childPivotY = selectedElement.pivotY ?? 0.5;
-    updateSceneElement(selectedElement.id, {
+    transformElementWithChildren(selectedElement.id, {
       parentJointId: pointId || undefined,
       x: attachment.x - childPivotX * selectedElement.width,
       y: attachment.y - childPivotY * selectedElement.height,
-    }, true);
+    });
     showToast(pointId ? 'Parte presa à articulação escolhida.' : 'Parte presa ao pivô principal.');
   };
 
