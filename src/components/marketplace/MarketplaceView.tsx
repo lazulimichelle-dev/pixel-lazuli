@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Bookmark, Check, Filter, Search, ShoppingBag, Sparkles, WandSparkles } from 'lucide-react';
+import { Bookmark, Check, Filter, Search, ShoppingBag, Sparkles, Users, X } from 'lucide-react';
 
 type MarketCategory = 'Todos' | 'Personagens' | 'Cenários' | 'Objetos' | 'Movimentos';
 type MarketItem = {
@@ -65,16 +65,18 @@ function makeCharacterSvg(item: MarketItem): string {
 }
 
 interface MarketplaceViewProps {
-  onCreateCharacter: (title: string, imageDataUrl: string, isBackground?: boolean) => void;
+  onCreateComposition: (items: Array<{ title: string; imageDataUrl: string; kind: 'character' | 'background' }>) => void;
 }
 
-export const MarketplaceView: React.FC<MarketplaceViewProps> = ({ onCreateCharacter }) => {
+export const MarketplaceView: React.FC<MarketplaceViewProps> = ({ onCreateComposition }) => {
   const [category, setCategory] = useState<MarketCategory>('Todos');
   const [query, setQuery] = useState('');
   const [saved, setSaved] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem(SAVED_KEY) || '[]'); } catch { return []; }
   });
   const [notice, setNotice] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectedItems = useMemo(() => ITEMS.filter((item) => selectedIds.includes(item.id) && item.usable), [selectedIds]);
 
   const visibleItems = useMemo(() => ITEMS.filter((item) => {
     const matchesCategory = category === 'Todos' || item.category === category;
@@ -82,6 +84,19 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({ onCreateCharac
     const matchesQuery = !text || `${item.name} ${item.creator} ${item.description}`.toLocaleLowerCase('pt-BR').includes(text);
     return matchesCategory && matchesQuery;
   }), [category, query]);
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  };
+
+  const startComposition = () => {
+    const assets = selectedItems.map((item) => ({
+      title: item.name,
+      imageDataUrl: makeCharacterSvg(item),
+      kind: item.category === 'Cenários' ? 'background' as const : 'character' as const,
+    }));
+    if (assets.length) onCreateComposition(assets);
+  };
 
   const toggleSaved = (id: string) => {
     const next = saved.includes(id) ? saved.filter((value) => value !== id) : [...saved, id];
@@ -95,7 +110,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({ onCreateCharac
         <div className="relative z-10 max-w-2xl">
           <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold text-blue-100"><Sparkles className="h-3.5 w-3.5" /> UNIVERSO DE CRIAÇÃO</div>
           <h1 className="mt-4 text-3xl sm:text-4xl font-bold tracking-tight">Lazúli Market</h1>
-          <p className="mt-2 max-w-xl text-sm sm:text-base leading-relaxed text-blue-100/85">Personagens, cenários e recursos para inspirar suas histórias. Explore a coleção e leve personagens compatíveis direto para o estúdio.</p>
+          <p className="mt-2 max-w-xl text-sm sm:text-base leading-relaxed text-blue-100/85">Selecione vários personagens e cenários e monte o elenco de uma única animação antes de abrir o estúdio.</p>
           <div className="mt-5 flex flex-wrap gap-2 text-xs"><span className="rounded-lg bg-white/10 px-3 py-2">✦ Conteúdo demonstrativo</span><span className="rounded-lg bg-white/10 px-3 py-2">♡ Coleção pessoal</span><span className="rounded-lg bg-white/10 px-3 py-2">Sem pagamentos nesta fase</span></div>
         </div>
         <div className="absolute -right-8 -bottom-16 text-[180px] opacity-15 select-none">💎</div>
@@ -112,6 +127,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({ onCreateCharac
       </div>
 
       {notice && <div role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300">{notice}</div>}
+      <section className="rounded-2xl border border-blue-500/30 bg-blue-50/70 p-4 dark:bg-blue-500/10">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-white"><Users className="h-5 w-5" /></div>
+            <div><h3 className="font-bold text-slate-900 dark:text-white">Montar uma cena</h3><p className="text-xs text-slate-600 dark:text-slate-300">{selectedItems.length} recurso(s) selecionado(s)</p></div>
+          </div>
+          <button type="button" disabled={!selectedItems.length} onClick={startComposition} className="min-h-11 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">Criar uma animação com os selecionados</button>
+        </div>
+        {selectedItems.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{selectedItems.map((item) => <span key={item.id} className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-xs text-slate-700 dark:bg-[#10182E] dark:text-slate-200">{item.name}<button type="button" onClick={() => toggleSelected(item.id)} aria-label={'Remover '+item.name}><X className="h-3.5 w-3.5" /></button></span>)}</div>}
+      </section>
 
       {visibleItems.length === 0 ? <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500 dark:border-slate-700">Nenhum recurso encontrado. Tente outra busca.</div> : <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {visibleItems.map((item) => {
@@ -125,7 +150,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({ onCreateCharac
             <div className="space-y-3 p-4">
               <div><p className="text-[11px] font-semibold uppercase tracking-wide text-blue-600 dark:text-blue-400">{item.category}</p><h3 className="mt-1 text-base font-bold text-slate-900 dark:text-white">{item.name}</h3><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">por {item.creator}</p></div>
               <p className="min-h-10 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{item.description}</p>
-              {item.usable ? <button type="button" onClick={() => onCreateCharacter(item.name, makeCharacterSvg(item), item.category === 'Cenários')} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500"><WandSparkles className="h-4 w-4" /> Abrir cópia no estúdio</button> : <button type="button" onClick={() => { toggleSaved(item.id); setNotice('Recurso salvo na sua coleção local. A integração deste tipo de recurso com o estúdio ainda está em desenvolvimento.'); }} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"><Bookmark className="h-4 w-4" /> {isSaved ? 'Salvar novamente' : 'Guardar na coleção'}</button>}
+              {item.usable ? <button type="button" onClick={() => toggleSelected(item.id)} className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors ${selectedIds.includes(item.id) ? 'bg-emerald-600 text-white' : 'bg-blue-600 text-white hover:bg-blue-500'}`}><Check className="h-4 w-4" /> {selectedIds.includes(item.id) ? 'Selecionado para a cena' : 'Selecionar para a cena'}</button> : <button type="button" onClick={() => { toggleSaved(item.id); setNotice('Recurso salvo na sua coleção local. A integração deste tipo de recurso com o estúdio ainda está em desenvolvimento.'); }} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"><Bookmark className="h-4 w-4" /> {isSaved ? 'Salvar novamente' : 'Guardar na coleção'}</button>}
               {isSaved && <p className="flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400"><Check className="h-3.5 w-3.5" /> Na sua coleção neste dispositivo</p>}
             </div>
           </article>;

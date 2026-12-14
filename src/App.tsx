@@ -145,6 +145,7 @@ export default function App() {
       height: number;
       fps: number;
       initialImageUrl?: string;
+      initialElements?: Array<{ title: string; imageDataUrl: string; kind: 'character' | 'background' }>;
       logline?: string;
     }) => {
       const now = Date.now();
@@ -177,22 +178,57 @@ export default function App() {
                 name: opts.category === 'character' ? 'Pose Padrão' : 'Quadro 1',
                 durationMultiplier: 1,
                 imageDataUrl: firstFrameUrl,
-                ...(opts.initialImageUrl
+                ...((opts.initialElements?.length || opts.initialImageUrl)
                   ? {
-                      elements: [{
-                        id: createId('elm'),
-                        name: opts.title,
-                        kind: opts.category === 'character' ? 'character' as const : 'background' as const,
-                        imageDataUrl: opts.initialImageUrl,
-                        x: opts.category === 'character' ? Math.round((opts.width - Math.min(opts.width * 0.7, opts.height * 0.7)) / 2) : 0,
-                        y: opts.category === 'character' ? Math.round((opts.height - Math.min(opts.width * 0.7, opts.height * 0.7)) / 2) : 0,
-                        width: opts.category === 'character' ? Math.min(opts.width * 0.7, opts.height * 0.7) : opts.width,
-                        height: opts.category === 'character' ? Math.min(opts.width * 0.7, opts.height * 0.7) : opts.height,
-                        rotation: 0,
-                        opacity: 1,
-                        visible: true,
-                        locked: false,
-                      }],
+                      elements: opts.initialElements?.length
+                        ? [
+                            ...opts.initialElements.filter((item) => item.kind === 'background').map((item, index) => ({
+                              id: createId('elm'),
+                              name: item.title,
+                              kind: 'background' as const,
+                              imageDataUrl: item.imageDataUrl,
+                              x: 0,
+                              y: 0,
+                              width: opts.width,
+                              height: opts.height,
+                              rotation: 0,
+                              opacity: index === 0 ? 1 : 0.72,
+                              visible: true,
+                              locked: false,
+                            })),
+                            ...opts.initialElements.filter((item) => item.kind === 'character').map((item, index, all) => {
+                              const size = Math.min(190, Math.round(opts.height * 0.52));
+                              const gap = opts.width / (all.length + 1);
+                              return {
+                                id: createId('elm'),
+                                name: item.title,
+                                kind: 'character' as const,
+                                imageDataUrl: item.imageDataUrl,
+                                x: Math.round(gap * (index + 1) - size / 2),
+                                y: Math.round(opts.height * 0.48 - size / 2),
+                                width: size,
+                                height: size,
+                                rotation: 0,
+                                opacity: 1,
+                                visible: true,
+                                locked: false,
+                              };
+                            }),
+                          ]
+                        : [{
+                            id: createId('elm'),
+                            name: opts.title,
+                            kind: opts.category === 'character' ? 'character' as const : 'background' as const,
+                            imageDataUrl: opts.initialImageUrl || '',
+                            x: opts.category === 'character' ? Math.round((opts.width - Math.min(opts.width * 0.7, opts.height * 0.7)) / 2) : 0,
+                            y: opts.category === 'character' ? Math.round((opts.height - Math.min(opts.width * 0.7, opts.height * 0.7)) / 2) : 0,
+                            width: opts.category === 'character' ? Math.min(opts.width * 0.7, opts.height * 0.7) : opts.width,
+                            height: opts.category === 'character' ? Math.min(opts.width * 0.7, opts.height * 0.7) : opts.height,
+                            rotation: 0,
+                            opacity: 1,
+                            visible: true,
+                            locked: false,
+                          }],
                     }
                   : {}),
               },
@@ -665,14 +701,16 @@ export default function App() {
 
         {section === 'marketplace' && (
           <MarketplaceView
-            onCreateCharacter={(title, imageDataUrl, isBackground) => {
+            onCreateComposition={(items) => {
+              const names = items.map((item) => item.title);
               void handleCreateProject({
-                title,
-                category: isBackground ? 'drawing' : 'character',
-                width: isBackground ? 640 : 512,
-                height: isBackground ? 420 : 512,
+                title: 'Minha animação - ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ' +' + (names.length - 3) : ''),
+                category: 'animation',
+                width: 640,
+                height: 420,
                 fps: 8,
-                initialImageUrl: imageDataUrl,
+                initialElements: items,
+                initialImageUrl: items.find((item) => item.kind === 'background')?.imageDataUrl || items[0]?.imageDataUrl,
               });
             }}
           />
