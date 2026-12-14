@@ -469,7 +469,21 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const setRigPointAsPivot = (point: RigPoint) => {
     if (!selectedElement) return;
-    updateSceneElement(selectedElement.id, { pivotX: point.x, pivotY: point.y }, true);
+    // Changing a CSS rotation origin normally makes an already-rotated layer jump.
+    // Compensate its translation so the artwork keeps the same visible pose.
+    const oldX = selectedElement.pivotX ?? 0.5;
+    const oldY = selectedElement.pivotY ?? 0.5;
+    const deltaX = (oldX - point.x) * selectedElement.width;
+    const deltaY = (oldY - point.y) * selectedElement.height;
+    const radians = (selectedElement.rotation * Math.PI) / 180;
+    const rotatedX = deltaX * Math.cos(radians) - deltaY * Math.sin(radians);
+    const rotatedY = deltaX * Math.sin(radians) + deltaY * Math.cos(radians);
+    updateSceneElement(selectedElement.id, {
+      x: selectedElement.x + deltaX - rotatedX,
+      y: selectedElement.y + deltaY - rotatedY,
+      pivotX: point.x,
+      pivotY: point.y,
+    }, true);
     showToast('Pivô definido: ' + point.name);
   };
 
