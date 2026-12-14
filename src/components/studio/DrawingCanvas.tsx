@@ -486,29 +486,13 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         }
         const pivotX = target.pivotX ?? 0.5;
         const pivotY = target.pivotY ?? 0.5;
-        const originX = target.x + pivotX * target.width;
-        const originY = target.y + pivotY * target.height;
-        const radians = (target.rotation * Math.PI) / 180;
-        const points = (target.rigPoints || []).filter((point) => point.kind !== 'deform');
-        const candidates = points.map((point) => {
-          const localX = (point.x - pivotX) * target.width;
-          const localY = (point.y - pivotY) * target.height;
-          return {
-            x: originX + localX * Math.cos(radians) - localY * Math.sin(radians),
-            y: originY + localX * Math.sin(radians) + localY * Math.cos(radians),
-          };
-        });
-        let activePivot = { x: originX, y: originY };
-        if (candidates.length) {
-          const nearestIndex = candidates.reduce((best, point, index) => {
-            const distance = Math.hypot(point.x - pt.x, point.y - pt.y);
-            return distance < best.distance ? { index, distance } : best;
-          }, { index: 0, distance: Number.POSITIVE_INFINITY });
-          const rect = canvas.getBoundingClientRect();
-          const hitRadius = Math.max(18 * (width / rect.width), 18 * (height / rect.height));
-          if (nearestIndex.distance > hitRadius) return;
-          activePivot = candidates[nearestIndex.index];
-        }
+        const activePivot = {
+          x: target.x + pivotX * target.width,
+          y: target.y + pivotY * target.height,
+        };
+        const rect = canvas.getBoundingClientRect();
+        const hitRadius = Math.max(22 * (width / rect.width), 22 * (height / rect.height));
+        if (Math.hypot(pt.x - activePivot.x, pt.y - activePivot.y) > hitRadius) return;
         rigDragRef.current = {
           pointerId: e.pointerId,
           id: target.id,
