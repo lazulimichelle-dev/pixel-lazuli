@@ -28,7 +28,7 @@ export interface CanvasLayerData {
   imageDataUrl: string; // PNG data URL with transparency
 }
 
-export interface SceneElement {
+export interface RigPoint {\n  id: string;\n  name: string;\n  kind: 'fixed' | 'joint' | 'deform';\n  x: number; // normalized 0..1 within the element\n  y: number; // normalized 0..1 within the element\n}\n\nexport interface SceneElement {
   id: string;
   name: string;
   kind: 'character' | 'background' | 'object' | 'imported';
