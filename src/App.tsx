@@ -21,10 +21,11 @@ import {
   StudioProject,
 } from './types/studio';
 import {
-  DEFAULT_PREFERENCES,
   deleteProjectById,
   duplicateProject,
   ensureStarterProjects,
+  claimLegacyProjects,
+  listAllProjects,
   loadPreferences,
   savePreferences,
   saveProject,
@@ -37,6 +38,7 @@ import { LibraryView } from './components/library/LibraryView';
 import { MarketplaceView } from './components/marketplace/MarketplaceView';
 import { NewProjectModal } from './components/modals/NewProjectModal';
 import { AccountPanel } from './components/auth/AccountPanel';
+import { supabase } from './lib/supabase';
 
 type FilterTab = 'all' | ProjectCategory;
 
@@ -73,7 +75,9 @@ function formatRelativeDate(ts: number): string {
 export default function App() {
   const [projects, setProjects] = useState<StudioProject[]>([]);
   const [loading, setLoading] = useState(true);
-  const [preferences, setPreferences] = useState<StudioPreferences>(() => loadPreferences());
+  const [userId, setUserId] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(!supabase);
+  const [preferences, setPreferences] = useState<StudioPreferences>(() => loadPreferences(null));
 
   const [section, setSection] = useState<AppSection>('home');
   const [activeStudioProjectId, setActiveStudioProjectId] = useState<string | null>(null);
@@ -103,10 +107,41 @@ export default function App() {
     }
   }, [preferences.theme]);
 
-  // Load local projects from IndexedDB on boot
+  // Resolve the signed-in account before reading any local project data.
   useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
     let mounted = true;
-    ensureStarterProjects()
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) {
+        setUserId(session?.user.id ?? null);
+        setAuthReady(true);
+      }
+    });
+    supabase.auth.getSession().then(({ data }) => {
+      if (mounted) {
+        setUserId(data.session?.user.id ?? null);
+        setAuthReady(true);
+      }
+    });
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Each account reads only its own IndexedDB partition. Clear the previous view before switching.
+  useEffect(() => {
+    if (!authReady) return;
+    let mounted = true;
+    setProjects([]);
+    setLoading(true);
+    setActiveStudioProjectId(null);
+    setSection('home');
+    setPreferences(loadPreferences(userId));
+    ensureStarterProjects(userId)
       .then((loaded) => {
         if (mounted) {
           setProjects(loaded);
@@ -119,24 +154,24 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [authReady, userId]);
 
   const handleUpdatePreferences = useCallback((patch: Partial<StudioPreferences>) => {
     setPreferences((prev) => {
       const next = { ...prev, ...patch };
-      savePreferences(next);
+      savePreferences(next, userId);
       return next;
     });
-  }, []);
+  }, [userId]);
 
   const handleSaveProject = useCallback(async (updated: StudioProject) => {
-    const saved = await saveProject(updated);
+    const saved = await saveProject(updated, userId);
     setProjects((prev) => {
       const exists = prev.some((p) => p.id === saved.id);
       const next = exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev];
       return [...next].sort((a, b) => b.updatedAt - a.updatedAt);
     });
-  }, []);
+  }, [userId]);
 
   const handleCreateProject = useCallback(
     async (opts: {
@@ -274,7 +309,7 @@ export default function App() {
         updatedAt: now,
       };
 
-      const saved = await saveProject(project);
+      const saved = await saveProject(project, userId);
       setProjects((prev) => [saved, ...prev]);
 
       if (opts.category === 'story') {
@@ -284,35 +319,43 @@ export default function App() {
         setSection('studio');
       }
     },
-    []
+    [userId]
   );
 
   const handleDuplicate = useCallback(async (proj: StudioProject) => {
-    const copy = await duplicateProject(proj);
+    const copy = await duplicateProject(proj, userId);
     setProjects((prev) => [copy, ...prev]);
-  }, []);
+  }, [userId]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
-    await deleteProjectById(deleteTarget.id);
+    await deleteProjectById(deleteTarget.id, userId);
     setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
     if (activeStudioProjectId === deleteTarget.id) {
       setActiveStudioProjectId(null);
       setSection('home');
     }
     setDeleteTarget(null);
-  }, [deleteTarget, activeStudioProjectId]);
+  }, [deleteTarget, activeStudioProjectId, userId]);
 
   const handleImportBackup = useCallback(async (importedProjects: StudioProject[]) => {
     for (const proj of importedProjects) {
       if (proj && proj.id && proj.title && Array.isArray(proj.scenes)) {
-        await saveProject(proj);
+        await saveProject(proj, userId);
       }
     }
-    const { listAllProjects } = await import('./services/storage/localDatabase');
-    const refreshed = await listAllProjects();
+    const refreshed = await listAllProjects(userId);
     setProjects(refreshed);
-  }, []);
+  }, [userId]);
+
+  const handleImportLegacy = useCallback(async (targetUserId: string) => {
+    const count = await claimLegacyProjects(targetUserId);
+    if (targetUserId === userId) {
+      const refreshed = await listAllProjects(targetUserId);
+      setProjects(refreshed);
+    }
+    return count;
+  }, [userId]);
 
   const openProjectInStudio = useCallback((proj: StudioProject) => {
     setActiveStudioProjectId(proj.id);
@@ -424,7 +467,7 @@ export default function App() {
             >Lazúli Market</button>
           </nav>
 
-          <AccountPanel projects={projects} onRestore={handleImportBackup} />
+          <AccountPanel projects={projects} onRestore={handleImportBackup} onImportLegacy={handleImportLegacy} />
           <button
             type="button"
             onClick={() => {
