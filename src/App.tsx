@@ -9,6 +9,7 @@ import {
   Palette,
   Plus,
   Search,
+  ShoppingBag,
   Sparkles,
   Trash2,
   Users,
@@ -33,6 +34,7 @@ import { StudioWorkspace } from './components/studio/StudioWorkspace';
 import { CharactersView } from './components/characters/CharactersView';
 import { StoriesView } from './components/stories/StoriesView';
 import { LibraryView } from './components/library/LibraryView';
+import { MarketplaceView } from './components/marketplace/MarketplaceView';
 import { NewProjectModal } from './components/modals/NewProjectModal';
 
 type FilterTab = 'all' | ProjectCategory;
@@ -360,6 +362,11 @@ export default function App() {
             >
               Biblioteca
             </button>
+            <button
+              type="button"
+              onClick={() => setSection('marketplace')}
+              className="whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors"
+            >Lazúli Market</button>
           </nav>
 
           <button
@@ -638,6 +645,14 @@ export default function App() {
           />
         )}
 
+        {section === 'marketplace' && (
+          <MarketplaceView
+            onCreateCharacter={(title, imageDataUrl) => {
+              void handleCreateProject({ title, category: 'character', width: 340, height: 340, fps: 8, initialImageUrl: imageDataUrl });
+            }}
+          />
+        )}
+
         {section === 'library' && (
           <LibraryView
             projects={projects}
@@ -652,13 +667,14 @@ export default function App() {
       {/* Mobile Fixed Bottom Tab Bar (Thumb Zone) */}
       <nav
         aria-label="Navegação principal"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-white/95 dark:bg-[#0B1124]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-4 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-white/95 dark:bg-[#0B1124]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center"
       >
         {[
           { id: 'home' as AppSection, label: 'Início', icon: Home },
           { id: 'characters' as AppSection, label: 'Personagens', icon: Users },
           { id: 'stories' as AppSection, label: 'Histórias', icon: BookOpen },
           { id: 'library' as AppSection, label: 'Biblioteca', icon: FolderOpen },
+          { id: 'marketplace' as AppSection, label: 'Market', icon: ShoppingBag },
         ].map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
