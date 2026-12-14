@@ -61,7 +61,7 @@ function makeCharacterSvg(item: MarketItem): string {
             : item.id === 'mimi-gatinha'
               ? '<path d="M95 145 L100 65 L160 115 L220 65 L235 150 Q250 270 165 285 Q80 270 95 145Z" fill="#F9A8D4" stroke="#9D174D" stroke-width="10"/><path d="M125 175l25 8 M185 183l25-8" stroke="#831843" stroke-width="8" stroke-linecap="round"/><path d="M155 205 Q170 220 185 205" fill="none" stroke="#831843" stroke-width="7"/><path d="M100 205l-45-10 M100 220l-45 5 M230 205l45-10 M230 220l45 5" stroke="#831843" stroke-width="5"/>'
               : '<rect x="92" y="100" width="156" height="170" rx="35" fill="#67E8F9" stroke="#164E63" stroke-width="10"/><rect x="125" y="145" width="25" height="30" rx="10" fill="#164E63"/><rect x="190" y="145" width="25" height="30" rx="10" fill="#164E63"/><path d="M140 215 H200" stroke="#164E63" stroke-width="9" stroke-linecap="round"/><path d="M170 100 V65 M145 65 H195" stroke="#164E63" stroke-width="8" stroke-linecap="round"/>';
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340"><rect width="340" height="340" rx="28" fill="#F8FAFC"/><circle cx="170" cy="170" r="132" fill="#DBEAFE"/>${art}</svg>`)}`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="50 40 260 300">${art}</svg>`)}`;
 }
 
 interface MarketplaceViewProps {
