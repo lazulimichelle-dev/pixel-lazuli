@@ -352,6 +352,10 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       showToast('Escolha uma imagem PNG, JPG, WEBP ou GIF.');
       return;
     }
+    if (file.size > 8 * 1024 * 1024) {
+      showToast('Imagem muito grande. Use um arquivo de até 8 MB.');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') void addSceneElement(reader.result, file.name.replace(/\\.[^.]+$/, '') || 'Imagem importada', 'imported');
