@@ -45,6 +45,8 @@ export const RIGGED_CHARACTER_TEMPLATES: RiggedCharacterTemplate[] = [
   },
 ];
 
+const jointId = (partName: string, jointName: string) => `joint-${partName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${jointName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+
 const svgDataUrl = (part: RiggedTemplatePart) => {
   const { width, height, color, shape } = part;
   const body = shape === 'head'
@@ -75,11 +77,11 @@ export const createRiggedTemplateElements = (template: RiggedCharacterTemplate, 
     visible: true,
     locked: false,
     parentId: part.parent ? ids.get(part.parent) : undefined,
-    parentJointId: part.parentJoint,
+    parentJointId: part.parent && part.parentJoint ? jointId(part.parent, part.parentJoint) : undefined,
     pivotX: part.pivot[0],
     pivotY: part.pivot[1],
     rigPoints: (part.joints || []).map((joint, index) => ({
-      id: `joint-${index}-${part.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      id: jointId(part.name, joint.name),
       name: joint.name,
       kind: joint.kind,
       x: joint.point[0],
