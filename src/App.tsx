@@ -148,7 +148,9 @@ export default function App() {
       logline?: string;
     }) => {
       const now = Date.now();
-      const firstFrameUrl = opts.initialImageUrl || createBlankDataUrl(opts.width, opts.height);
+      const firstFrameUrl = opts.category === 'character' && opts.initialImageUrl
+        ? createBlankDataUrl(opts.width, opts.height)
+        : opts.initialImageUrl || createBlankDataUrl(opts.width, opts.height);
       const thumb = await generateThumbnailDataUrl(
         firstFrameUrl,
         opts.width,
@@ -177,6 +179,24 @@ export default function App() {
                 name: opts.category === 'character' ? 'Pose Padrão' : 'Quadro 1',
                 durationMultiplier: 1,
                 imageDataUrl: firstFrameUrl,
+                ...(opts.category === 'character' && opts.initialImageUrl
+                  ? {
+                      elements: [{
+                        id: createId('elm'),
+                        name: opts.title,
+                        kind: 'character' as const,
+                        imageDataUrl: opts.initialImageUrl,
+                        x: Math.round((opts.width - Math.min(opts.width * 0.7, opts.height * 0.7)) / 2),
+                        y: Math.round((opts.height - Math.min(opts.width * 0.7, opts.height * 0.7)) / 2),
+                        width: Math.min(opts.width * 0.7, opts.height * 0.7),
+                        height: Math.min(opts.width * 0.7, opts.height * 0.7),
+                        rotation: 0,
+                        opacity: 1,
+                        visible: true,
+                        locked: false,
+                      }],
+                    }
+                  : {}),
               },
             ],
           },
