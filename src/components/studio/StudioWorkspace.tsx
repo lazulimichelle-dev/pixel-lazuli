@@ -106,7 +106,10 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [timelineExpanded, setTimelineExpanded] = useState(true);
   const [layersOpen, setLayersOpen] = useState(false);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
-  const [stabilizer, setStabilizer] = useState(25);\n  const [assistantOpen, setAssistantOpen] = useState(false);\n  const [cropRect, setCropRect] = useState({ x: 0, y: 0, width: 50, height: 50 });\n  const [rigPointDraft, setRigPointDraft] = useState({ name: 'Articulação', kind: 'joint' as RigPoint['kind'], x: 50, y: 50 });
+  const [stabilizer, setStabilizer] = useState(25);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [cropRect, setCropRect] = useState({ x: 0, y: 0, width: 50, height: 50 });
+  const [rigPointDraft, setRigPointDraft] = useState({ name: 'Articulação', kind: 'joint' as RigPoint['kind'], x: 50, y: 50 });
 
   const [colorSheetOpen, setColorSheetOpen] = useState(false);
   const [actionsSheetOpen, setActionsSheetOpen] = useState(false);
