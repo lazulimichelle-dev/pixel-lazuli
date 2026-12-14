@@ -15,10 +15,10 @@ const jointId = (partName: string, jointName: string) => `joint-${partName.toLow
 const human = (id: string, name: string, description: string, category: RiggedCharacterTemplate['category'], palette: { skin:string; hair:string; shirt:string; accent:string; pants:string; shoes:string; hairStyle?:'long'|'short'|'curly' }): RiggedCharacterTemplate => {
   const {skin,hair,shirt,accent,pants,shoes,hairStyle='short'} = palette;
   const parts: RiggedTemplatePart[] = [
-    {name:'Cabelo traseiro',x:105,y:20,width:90,height:104,color:hair,shape:'head',art:'hair',accent, pivot:[.5,.85]},
+    {name:'Cabelo traseiro',x:105,y:20,width:90,height:104,color:hair,shape:'head',art:'hair',accent, pivot:[.5,.08],parent:'Cabeça',parentJoint:'Topo'},
     {name:'Tronco',x:104,y:126,width:92,height:112,color:shirt,shape:'capsule',art:'shirt',accent,pivot:[.5,.12],joints:[{name:'Pescoço',kind:'joint',point:[.5,.08]},{name:'Ombro esquerdo',kind:'joint',point:[.08,.2]},{name:'Ombro direito',kind:'joint',point:[.92,.2]},{name:'Quadril esquerdo',kind:'joint',point:[.25,.92]},{name:'Quadril direito',kind:'joint',point:[.75,.92]}]},
-    {name:'Cabeça',x:116,y:28,width:68,height:76,color:skin,shape:'head',art:'skin',accent,pivot:[.5,.88],parent:'Tronco',parentJoint:'Pescoço',joints:[{name:'Pescoço',kind:'joint',point:[.5,.92]}]},
-    {name:'Franja',x:108,y:24,width:84,height:32,color:hair,shape:'head',art:'fringe',accent,pivot:[.5,.8],parent:'Cabeça',parentJoint:'Pescoço'},
+    {name:'Cabeça',x:116,y:28,width:68,height:76,color:skin,shape:'head',art:'skin',accent,pivot:[.5,.88],parent:'Tronco',parentJoint:'Pescoço',joints:[{name:'Pescoço',kind:'joint',point:[.5,.92]},{name:'Topo',kind:'joint',point:[.5,.08]}]},
+    {name:'Franja',x:108,y:24,width:84,height:32,color:hair,shape:'head',art:'fringe',accent,pivot:[.5,.08],parent:'Cabeça',parentJoint:'Topo'},
     {name:'Braço superior esquerdo',x:48,y:145,width:62,height:34,color:skin,shape:'capsule',art:'skin',accent,pivot:[.9,.5],parent:'Tronco',parentJoint:'Ombro esquerdo',joints:[{name:'Cotovelo',kind:'joint',point:[.08,.5]}]},
     {name:'Antebraço esquerdo',x:10,y:178,width:58,height:30,color:skin,shape:'capsule',art:'skin',accent,pivot:[.92,.5],parent:'Braço superior esquerdo',parentJoint:'Cotovelo',joints:[{name:'Pulso',kind:'joint',point:[.08,.5]}]},
     {name:'Mão esquerda',x:0,y:205,width:30,height:28,color:skin,shape:'ellipse',art:'hand',accent,pivot:[.75,.5],parent:'Antebraço esquerdo',parentJoint:'Pulso'},
