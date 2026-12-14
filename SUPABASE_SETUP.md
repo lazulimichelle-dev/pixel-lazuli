@@ -30,3 +30,6 @@ After signing in, the user can explicitly send local projects to the private `us
 - `marketplace_assets`: asset ownership, license and publication metadata.
 
 RLS is enabled and owner-scoped policies are installed. SQL migrations are tracked under `supabase/migrations`.
+
+## Automated validation
+The repository runs GitHub Actions on pull requests targeting `main` and pushes to `main`. The workflow checks TypeScript with `npm run lint` and creates a production bundle with `npm run build`. These checks do not deploy the application.
