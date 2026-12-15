@@ -115,6 +115,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [stabilizer, setStabilizer] = useState(25);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [cropRect, setCropRect] = useState({ x: 0, y: 0, width: 50, height: 50 });
+  const cropPreviewRef = useRef<HTMLDivElement>(null);
+  const cropDragRef = useRef<{ mode: 'new' | 'move' | 'resize'; startX: number; startY: number; initial: typeof cropRect } | null>(null);
+
   const [rigPointDraft, setRigPointDraft] = useState({ name: 'Articulação', kind: 'joint' as RigPoint['kind'], x: 50, y: 50 });
 
   const [colorSheetOpen, setColorSheetOpen] = useState(false);
@@ -556,6 +559,42 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     showToast('Pivô definido: ' + point.name);
   };
 
+  const cropPointFromEvent = (event: React.PointerEvent<HTMLDivElement>) => {
+    const bounds = cropPreviewRef.current?.getBoundingClientRect();
+    if (!bounds) return { x: 0, y: 0 };
+    return {
+      x: Math.max(0, Math.min(100, ((event.clientX - bounds.left) / bounds.width) * 100)),
+      y: Math.max(0, Math.min(100, ((event.clientY - bounds.top) / bounds.height) * 100)),
+    };
+  };
+  const beginCropDrag = (event: React.PointerEvent<HTMLDivElement>, mode: 'new' | 'move' | 'resize') => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const point = cropPointFromEvent(event);
+    cropDragRef.current = { mode, startX: point.x, startY: point.y, initial: { ...cropRect } };
+    if (mode === 'new') setCropRect({ x: point.x, y: point.y, width: 1, height: 1 });
+  };
+  const updateCropDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = cropDragRef.current;
+    if (!drag) return;
+    const point = cropPointFromEvent(event);
+    const dx = point.x - drag.startX;
+    const dy = point.y - drag.startY;
+    if (drag.mode === 'new') {
+      setCropRect({ x: Math.min(drag.startX, point.x), y: Math.min(drag.startY, point.y), width: Math.max(1, Math.abs(dx)), height: Math.max(1, Math.abs(dy)) });
+    } else if (drag.mode === 'move') {
+      const x = Math.max(0, Math.min(100 - drag.initial.width, drag.initial.x + dx));
+      const y = Math.max(0, Math.min(100 - drag.initial.height, drag.initial.y + dy));
+      setCropRect({ ...drag.initial, x, y });
+    } else {
+      const width = Math.max(1, Math.min(100 - drag.initial.x, drag.initial.width + dx));
+      const height = Math.max(1, Math.min(100 - drag.initial.y, drag.initial.height + dy));
+      setCropRect({ ...drag.initial, width, height });
+    }
+  };
+  const endCropDrag = () => { cropDragRef.current = null; };
+
   const cropSelectedElement = async () => {
     if (!selectedElement) { showToast('Selecione uma imagem para recortar.'); return; }
     try {
@@ -958,11 +997,40 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                       ))}
                       <div className="mt-3 border-t border-slate-800 pt-3 space-y-2">
                         <p className="text-xs font-semibold text-slate-200">Recortar parte da imagem</p>
-                        <p className="text-[10px] text-slate-400">Informe X, Y, largura e altura em porcentagem. O recorte vira uma camada separada e a imagem original é preservada.</p>
-                        <div className="grid grid-cols-4 gap-1">
-                          {(['x','y','width','height'] as const).map((key) => <label key={key} className="text-[10px] text-slate-400">{({x:'X',y:'Y',width:'Largura',height:'Altura'} as const)[key]}<input type="number" min={0} max={100} value={cropRect[key]} onChange={(e) => setCropRect((v) => ({...v,[key]:Number(e.target.value)}))} className="mt-1 w-full min-w-0 rounded bg-slate-900 border border-slate-700 px-1.5 py-1 text-xs text-white" /></label>)}
-                        </div>
-                        <button type="button" disabled={selectedElement.locked} onClick={() => void cropSelectedElement()} className="w-full min-h-9 rounded-lg bg-amber-600/20 border border-amber-500/40 text-xs font-semibold text-amber-200 disabled:opacity-40">Recortar e criar camada</button>
+                        <p className="text-[10px] leading-relaxed text-slate-400">Arraste na imagem para criar a seleção. Arraste dentro da caixa para mover; use a alça azul no canto para ajustar o tamanho.</p>
+                        {selectedElement && (
+                          <>
+                            <div
+                              ref={cropPreviewRef}
+                              className="relative mx-auto w-full max-w-[260px] overflow-hidden rounded-lg border border-slate-600 bg-slate-800 touch-none select-none"
+                              style={{ aspectRatio: `${selectedElement.width}/${selectedElement.height}` }}
+                              onPointerDown={(event) => beginCropDrag(event, 'new')}
+                              onPointerMove={updateCropDrag}
+                              onPointerUp={endCropDrag}
+                              onPointerCancel={endCropDrag}
+                            >
+                              <img src={selectedElement.imageDataUrl} alt="Prévia da imagem para recorte" draggable={false} className="absolute inset-0 h-full w-full object-fill pointer-events-none" />
+                              <div className="absolute inset-0 bg-black/35 pointer-events-none" />
+                              <div
+                                className="absolute border-2 border-blue-300 bg-blue-400/10 shadow-[0_0_0_999px_rgba(0,0,0,.35)] cursor-move"
+                                style={{ left: `${cropRect.x}%`, top: `${cropRect.y}%`, width: `${cropRect.width}%`, height: `${cropRect.height}%` }}
+                                onPointerDown={(event) => beginCropDrag(event, 'move')}
+                              >
+                                <div className="absolute -left-1.5 -top-1.5 h-3.5 w-3.5 rounded-sm border-2 border-white bg-blue-500" />
+                                <div
+                                  className="absolute -bottom-2 -right-2 h-5 w-5 rounded-md border-2 border-white bg-blue-500 shadow-lg cursor-nwse-resize"
+                                  onPointerDown={(event) => beginCropDrag(event, 'resize')}
+                                />
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-between text-[10px] text-slate-400"><span>Área selecionada</span><span>{Math.round(cropRect.width)}% × {Math.round(cropRect.height)}%</span></div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button type="button" onClick={() => setCropRect({ x: 0, y: 0, width: 50, height: 50 })} className="min-h-9 rounded-lg border border-slate-700 bg-slate-900 text-[11px] text-slate-300">Reiniciar seleção</button>
+                              <button type="button" onClick={() => setCropRect({ x: 0, y: 0, width: 100, height: 100 })} className="min-h-9 rounded-lg border border-slate-700 bg-slate-900 text-[11px] text-slate-300">Imagem inteira</button>
+                            </div>
+                          </>
+                        )}
+                        <button type="button" disabled={!selectedElement || selectedElement.locked || cropRect.width < 2 || cropRect.height < 2} onClick={() => void cropSelectedElement()} className="w-full min-h-10 rounded-lg bg-amber-600/20 border border-amber-500/40 text-xs font-semibold text-amber-200 disabled:opacity-40">Recortar e criar camada</button>
                       </div>
                       <div className="mt-3 border-t border-slate-800 pt-3 space-y-2">
                         <p className="text-xs font-semibold text-slate-200">Pontos móveis e fixos</p>
