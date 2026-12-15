@@ -116,10 +116,24 @@ export const OfficialGallery: React.FC<Props> = ({ onCreateComposition }) => {
     setSaving(false); await loadAssets();
   };
 
-  const importAsset = (asset: Asset) => {
+  const importAsset = async (asset: Asset) => {
     const url = previewUrls[asset.id];
     if (!url || asset.asset_format !== 'illustration') return;
-    onCreateComposition([{ title: asset.title, imageDataUrl: url, kind: asset.asset_type === 'background' ? 'background' : 'character' }]);
+    setError('');
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Não foi possível baixar a imagem da galeria.');
+      const blob = await response.blob();
+      const imageDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Imagem inválida.'));
+        reader.onerror = () => reject(new Error('Falha ao preparar a imagem.'));
+        reader.readAsDataURL(blob);
+      });
+      onCreateComposition([{ title: asset.title, imageDataUrl, kind: asset.asset_type === 'background' ? 'background' : 'character' }]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Falha ao importar recurso.');
+    }
   };
 
   return (
@@ -150,7 +164,7 @@ export const OfficialGallery: React.FC<Props> = ({ onCreateComposition }) => {
           <div className="flex aspect-[16/10] items-center justify-center bg-slate-100 dark:bg-[#080F20]">{previewUrls[asset.id] ? <img src={previewUrls[asset.id]} alt={asset.title} className="h-full w-full object-contain" /> : <span className="text-sm text-slate-400">Prévia indisponível</span>}</div>
           <div className="space-y-2 p-4"><div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-indigo-500/10 px-2 py-1 text-[10px] font-bold uppercase text-indigo-600">{asset.asset_format === 'rigged' ? 'Articulado' : 'Ilustração'}</span>{asset.status === 'draft' && <span className="rounded-full bg-amber-500/10 px-2 py-1 text-[10px] font-bold text-amber-600">Rascunho</span>}</div><h3 className="font-bold text-slate-900 dark:text-white">{asset.title}</h3><p className="text-xs text-slate-500 dark:text-slate-400">{asset.description}</p>
             <div className="flex flex-wrap gap-2">
-              {asset.asset_format === 'illustration' && asset.status === 'published' && <button type="button" onClick={() => importAsset(asset)} className="min-h-10 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white">Usar na cena</button>}
+              {asset.asset_format === 'illustration' && asset.status === 'published' && <button type="button" onClick={() => void importAsset(asset)} className="min-h-10 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white">Usar na cena</button>}
               {asset.asset_format === 'rigged' && downloadUrls[asset.id] && <a href={downloadUrls[asset.id]} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 text-xs font-semibold dark:border-slate-700"><Download className="h-4 w-4" /> Baixar pacote</a>}
               {isAdmin && <><button type="button" onClick={() => void publishAsset(asset, asset.status === 'published' ? 'draft' : 'published')} className="min-h-10 rounded-lg border px-3 text-xs font-semibold dark:border-slate-700">{asset.status === 'published' ? 'Retirar' : 'Publicar'}</button><button type="button" onClick={() => void deleteAsset(asset)} className="flex min-h-10 items-center gap-1 rounded-lg border border-rose-300 px-3 text-xs font-semibold text-rose-600"><Trash2 className="h-3.5 w-3.5" /> Excluir</button></>}
             </div>
