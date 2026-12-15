@@ -58,6 +58,7 @@ import { DrawingCanvas, DrawingCanvasHandle } from './DrawingCanvas';
 import { ColorBrushSheet, StudioActionsSheet } from './StudioControlsModal';
 import { CreativeAssistantPanel } from './CreativeAssistantPanel';
 import { CutoutStudio } from './CutoutStudio';
+import { ElementPixelEditor } from './ElementPixelEditor';
 import { RIGGED_CHARACTER_TEMPLATES, createRiggedTemplateElements } from '../../utils/riggedCharacterTemplates';
 
 interface StudioWorkspaceProps {
@@ -111,6 +112,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [timelineExpanded, setTimelineExpanded] = useState(true);
   const [layersOpen, setLayersOpen] = useState(false);
   const [cutoutOpen, setCutoutOpen] = useState(false);
+  const [pixelEditorOpen, setPixelEditorOpen] = useState(false);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [stabilizer, setStabilizer] = useState(25);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -1068,6 +1070,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                   {selectedElement && (
                     <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
                       <p className="text-xs font-semibold text-slate-200">Ajustar: {selectedElement.name}</p>
+                      <button type="button" disabled={selectedElement.locked} onClick={() => setPixelEditorOpen(true)} className="w-full min-h-10 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-xs font-semibold text-emerald-200 disabled:opacity-40">✎ Editar pixels da figura</button>
                       {([{label:'Horizontal',key:'x',min:0,max:draft.width},{label:'Vertical',key:'y',min:0,max:draft.height},{label:'Largura',key:'width',min:20,max:draft.width},{label:'Altura',key:'height',min:20,max:draft.height},{label:'Rotação',key:'rotation',min:-180,max:180},{label:'Opacidade',key:'opacity',min:0,max:1}] as const).map((control) => (
                         <label key={control.key} className="block text-[11px] text-slate-400">{control.label}{control.key === 'opacity' ? ` · ${Math.round(selectedElement.opacity * 100)}%` : ''}
                           <input type="range" min={control.min} max={control.max} step={control.key === 'opacity' ? 0.05 : 1} value={selectedElement[control.key]} disabled={selectedElement.locked} onChange={(event) => updateSceneElement(selectedElement.id, { [control.key]: Number(event.target.value) })} className="mt-1 w-full accent-blue-500 disabled:opacity-30" />
@@ -1263,6 +1266,19 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       </div>
 
       {assistantOpen && <CreativeAssistantPanel project={draft} onClose={() => setAssistantOpen(false)} onAddImage={(dataUrl, name) => addSceneElement(dataUrl, name, 'imported')} />}
+      {pixelEditorOpen && selectedElement && (
+        <ElementPixelEditor
+          elementId={selectedElement.id}
+          elementName={selectedElement.name}
+          imageDataUrl={selectedElement.imageDataUrl}
+          onClose={() => setPixelEditorOpen(false)}
+          onSave={(imageDataUrl) => {
+            updateSceneElement(selectedElement.id, { imageDataUrl }, true);
+            setPixelEditorOpen(false);
+            showToast('Edição aplicada somente nesta camada.');
+          }}
+        />
+      )}
 
       {/* Bottom 2D Frame-by-Frame Animation Timeline */}
       <section className="shrink-0 border-t border-slate-800 bg-[#0B1122]">
