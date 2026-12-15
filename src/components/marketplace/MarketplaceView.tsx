@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { OfficialGallery } from './OfficialGallery';
 import { Bookmark, Check, Filter, Search, ShoppingBag, Sparkles, Users, X } from 'lucide-react';
 
 type MarketCategory = 'Todos' | 'Personagens' | 'Cenários' | 'Objetos' | 'Movimentos';
@@ -156,6 +157,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({ onCreateCompos
           </article>;
         })}
       </div>}
+
+      <OfficialGallery onCreateComposition={onCreateComposition} />
 
       <section className="rounded-2xl border border-dashed border-blue-400/40 bg-blue-50/60 p-5 dark:bg-blue-500/5">
         <div className="flex items-start gap-3"><ShoppingBag className="mt-0.5 h-5 w-5 text-blue-600 dark:text-blue-400" /><div><h3 className="font-semibold text-slate-900 dark:text-white">Espaço do Criador</h3><p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">Estamos preparando a publicação de recursos por artistas. Nesta versão, o catálogo é demonstrativo: ainda não há contas de criadores, publicação pública, vendas ou pagamentos.</p></div></div>
