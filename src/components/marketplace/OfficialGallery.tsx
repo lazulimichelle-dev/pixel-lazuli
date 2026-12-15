@@ -82,6 +82,10 @@ export const OfficialGallery: React.FC<Props> = ({ onCreateComposition }) => {
   const uploadAsset = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!supabase || !userId || !isAdmin || !file || !title.trim()) return;
+    const allowedImageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+    const isRiggedJson = assetFormat === 'rigged' && (file.type === 'application/json' || file.name.toLowerCase().endsWith('.json'));
+    const isAllowedImage = assetFormat === 'illustration' && allowedImageTypes.includes(file.type);
+    if (!isRiggedJson && !isAllowedImage) { setError(assetFormat === 'rigged' ? 'O pacote articulado precisa ser um arquivo JSON.' : 'Use uma imagem PNG, JPG, WEBP ou GIF.'); return; }
     if (file.size > 20 * 1024 * 1024 || (preview && preview.size > 10 * 1024 * 1024)) {
       setError('Arquivo principal: até 20 MB. Prévia: até 10 MB.'); return;
     }
@@ -89,7 +93,7 @@ export const OfficialGallery: React.FC<Props> = ({ onCreateComposition }) => {
     setSaving(true); setError(''); setNotice('');
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '-');
     const objectPath = userId + '/' + crypto.randomUUID() + '-' + safeName;
-    const { error: uploadError } = await supabase.storage.from(BUCKET).upload(objectPath, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+    const { error: uploadError } = await supabase.storage.from(BUCKET).upload(objectPath, file, { contentType: isRiggedJson ? 'application/json' : file.type, upsert: false });
     if (uploadError) { setError(uploadError.message); setSaving(false); return; }
     let previewPath: string | null = null;
     if (preview) {
@@ -103,7 +107,7 @@ export const OfficialGallery: React.FC<Props> = ({ onCreateComposition }) => {
     const { error: insertError } = await supabase.from('marketplace_assets').insert({
       owner_id: userId, title: title.trim(), description: description.trim(),
       asset_type: assetType, object_path: objectPath, preview_path: previewPath,
-      mime_type: file.type || 'application/octet-stream', file_size_bytes: file.size,
+      mime_type: isRiggedJson ? 'application/json' : file.type, file_size_bytes: file.size,
       asset_format: assetFormat, metadata: { original_file_name: file.name },
       license: 'personal-use', status: 'draft',
     });
@@ -154,7 +158,7 @@ export const OfficialGallery: React.FC<Props> = ({ onCreateComposition }) => {
           <select value={assetType} onChange={(e) => setAssetType(e.target.value)} className="min-h-11 rounded-xl border bg-white px-3 text-sm dark:border-slate-700 dark:bg-[#10182E] dark:text-white"><option value="character">Personagem</option><option value="background">Cenário</option><option value="object">Objeto</option><option value="template">Modelo</option><option value="animation">Animação</option><option value="brush">Pincel</option></select>
           <select value={assetFormat} onChange={(e) => setAssetFormat(e.target.value as 'illustration' | 'rigged')} className="min-h-11 rounded-xl border bg-white px-3 text-sm dark:border-slate-700 dark:bg-[#10182E] dark:text-white"><option value="illustration">Ilustração pronta</option><option value="rigged">Pacote articulado (rigged)</option></select>
         </div>
-        <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">Arquivo do recurso (imagem para ilustração; ZIP/JSON para pacote articulado)<input type="file" required onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="mt-1 block w-full text-sm" /></label>
+        <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">Arquivo do recurso (imagem PNG/JPG/WEBP/GIF ou pacote articulado JSON)<input type="file" accept={assetFormat === 'rigged' ? '.json,application/json' : 'image/png,image/jpeg,image/webp,image/gif'} required onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="mt-1 block w-full text-sm" /></label>
         {assetFormat === 'rigged' && <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">Imagem de prévia do personagem<input type="file" accept="image/*" required onChange={(e) => setPreview(e.target.files?.[0] ?? null)} className="mt-1 block w-full text-sm" /></label>}
         <button disabled={saving || !file || !title.trim()} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-semibold text-white disabled:opacity-50">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />} Enviar para revisão</button>
       </form>}
