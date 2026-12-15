@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Scissors,
   Bot,
   ChevronDown,
   ChevronLeft,
@@ -56,6 +57,7 @@ import {
 import { DrawingCanvas, DrawingCanvasHandle } from './DrawingCanvas';
 import { ColorBrushSheet, StudioActionsSheet } from './StudioControlsModal';
 import { CreativeAssistantPanel } from './CreativeAssistantPanel';
+import { CutoutStudio } from './CutoutStudio';
 import { RIGGED_CHARACTER_TEMPLATES, createRiggedTemplateElements } from '../../utils/riggedCharacterTemplates';
 
 interface StudioWorkspaceProps {
@@ -108,6 +110,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [previewTheater, setPreviewTheater] = useState(false);
   const [timelineExpanded, setTimelineExpanded] = useState(true);
   const [layersOpen, setLayersOpen] = useState(false);
+  const [cutoutOpen, setCutoutOpen] = useState(false);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [stabilizer, setStabilizer] = useState(25);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -373,6 +376,13 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       if (typeof reader.result === 'string') void addSceneElement(reader.result, file.name.replace(/\.[^.]+$/, '') || 'Imagem importada', 'imported');
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleSaveCutoutPart = async (imageDataUrl: string, name: string) => {
+    await addSceneElement(imageDataUrl, name, 'character');
+    setSelectedElementId(null);
+    setLayersOpen(true);
+    showToast(`Peça “${name}” salva como camada independente.`);
   };
 
   const handleStampCharacter = async (imageDataUrl: string) => {
@@ -910,8 +920,11 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               onZoomChange={setZoomPercent}
             />
 
-            {/* Scene layers panel: each imported asset remains an independent item. */}
-            <div className="absolute left-3 top-3 z-20">
+            {/* Quick access to the simplified cutout workflow and scene layers. */}
+            <div className="absolute left-3 top-3 z-20 flex flex-wrap gap-2">
+              <button type="button" onClick={() => setCutoutOpen(true)} className="min-h-10 rounded-xl border border-blue-400/40 bg-blue-600 px-3 text-xs font-semibold text-white shadow-lg hover:bg-blue-500">
+                <Scissors className="mr-2 inline h-4 w-4" /> Recortar e Montar
+              </button>
               <button type="button" onClick={() => setLayersOpen((open) => !open)} className="min-h-10 rounded-xl border border-slate-700 bg-[#0D1428]/95 px-3 text-xs font-semibold text-slate-100 shadow-lg">
                 <Layers className="mr-2 inline h-4 w-4 text-blue-300" /> Camadas ({sceneElements.length})
               </button>
@@ -1370,6 +1383,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       </section>
 
       {/* Modals & Sheets */}
+      {cutoutOpen && <CutoutStudio onClose={() => setCutoutOpen(false)} onSavePart={handleSaveCutoutPart} />}
+
       <ColorBrushSheet
         open={colorSheetOpen}
         onClose={() => setColorSheetOpen(false)}
