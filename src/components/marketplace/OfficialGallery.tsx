@@ -38,14 +38,15 @@ export const OfficialGallery: React.FC<Props> = ({ onCreateComposition }) => {
     const user = sessionData.session?.user ?? null;
     setUserId(user?.id ?? null);
     setIsAdmin(user?.app_metadata?.role === 'admin');
-    const query = supabase.from('marketplace_assets').select('*').order('created_at', { ascending: false });
+    const client = supabase;
+    const query = client.from('marketplace_assets').select('*').order('created_at', { ascending: false });
     const { data, error: queryError } = await query;
     if (queryError) { setError('Não foi possível carregar a galeria: ' + queryError.message); setLoading(false); return; }
     const rows = ((data ?? []) as Asset[]).filter((item) => item.status === 'published' || (user?.app_metadata?.role === 'admin' && item.status === 'draft'));
     setAssets(rows);
     const previewEntries = await Promise.all(rows.map(async (item) => {
       const path = item.preview_path || item.object_path;
-      const { data: signed } = await supabase.storage.from(BUCKET).createSignedUrl(path, 3600);
+      const { data: signed } = await client.storage.from(BUCKET).createSignedUrl(path, 3600);
       return [item.id, signed?.signedUrl ?? ''] as const;
     }));
     const downloadEntries = await Promise.all(rows.filter((item) => item.asset_format === 'rigged').map(async (item) => {
