@@ -99,6 +99,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [activeFrameId, setActiveFrameId] = useState<string>(project.scenes[0]?.frames[0]?.id || '');
 
   const [tool, setTool] = useState<DrawingTool>('brush');
+  const [canvasRevision, setCanvasRevision] = useState(0);
   const [color, setColor] = useState<string>(preferences.recentColors[0] || '#2563EB');
   const [strokeSize, setStrokeSize] = useState<number>(8);
   const [opacity, setOpacity] = useState<number>(1);
@@ -418,6 +419,73 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     setLayersOpen(true);
     setTool('rig');
     showToast(`${template.name} inserido! As partes já estão conectadas. Selecione uma parte para testar.`);
+  };
+
+  const flattenSceneElements = async () => {
+    const visibleElements = sceneElements.filter((element) => element.visible);
+    if (!visibleElements.length) return;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = draft.width;
+    canvas.height = draft.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Não foi possível preparar a área de desenho.');
+
+    if (activeFrame.imageDataUrl) {
+      const baseImage = new Image();
+      baseImage.src = activeFrame.imageDataUrl;
+      await new Promise<void>((resolve, reject) => {
+        baseImage.onload = () => resolve();
+        baseImage.onerror = () => reject(new Error('Não foi possível carregar o desenho atual.'));
+      });
+      ctx.drawImage(baseImage, 0, 0, draft.width, draft.height);
+    }
+
+    for (const element of visibleElements) {
+      const image = new Image();
+      image.src = element.imageDataUrl;
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error(`Não foi possível carregar ${element.name}.`));
+      });
+      const pivotX = element.pivotX ?? 0.5;
+      const pivotY = element.pivotY ?? 0.5;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, element.opacity ?? 1));
+      ctx.translate(element.x + pivotX * element.width, element.y + pivotY * element.height);
+      ctx.rotate((element.rotation * Math.PI) / 180);
+      ctx.drawImage(image, -pivotX * element.width, -pivotY * element.height, element.width, element.height);
+      ctx.restore();
+    }
+
+    const flattenedImage = canvas.toDataURL('image/png');
+    const nextScenes = draft.scenes.map((scene) => scene.id !== activeScene.id ? scene : ({
+      ...scene,
+      frames: scene.frames.map((frame) => frame.id !== activeFrame.id ? frame : ({
+        ...frame,
+        imageDataUrl: flattenedImage,
+        elements: [],
+      })),
+    }));
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+    setSelectedElementId(null);
+    setLayersOpen(false);
+    setCanvasRevision((revision) => revision + 1);
+  };
+
+  const activateTool = async (nextTool: DrawingTool) => {
+    const toolsThatPaintOnTheWholeArtwork: DrawingTool[] = [
+      'brush', 'pencil', 'marker', 'eraser', 'fill', 'line', 'rect', 'circle', 'triangle', 'eyedropper',
+    ];
+    if (toolsThatPaintOnTheWholeArtwork.includes(nextTool) && sceneElements.length > 0) {
+      try {
+        await flattenSceneElements();
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'Não foi possível integrar o personagem ao desenho.');
+        return;
+      }
+    }
+    setTool(nextTool);
   };
 
   const updateSceneElement = (id: string, patch: Partial<SceneElement>, immediate = true) => {
@@ -880,7 +948,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 type="button"
                 title={item.label}
                 aria-label={item.label}
-                onClick={() => setTool(item.id)}
+                onClick={() => void activateTool(item.id)}
                 className={`w-11 h-11 rounded-xl flex items-center justify-center transition-colors shrink-0 ${
                   active
                     ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
@@ -924,7 +992,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           <div className="flex-1 min-h-0 relative">
             <DrawingCanvas
               ref={canvasHandleRef}
-              frameId={activeFrame.id}
+              frameId={`${activeFrame.id}:${canvasRevision}`}
               frameImageDataUrl={activeFrame.imageDataUrl}
               sceneElements={sceneElements}
               selectedElementId={selectedElementId}
@@ -1153,7 +1221,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                     key={item.id}
                     type="button"
                     aria-label={item.label}
-                    onClick={() => setTool(item.id)}
+                    onClick={() => void activateTool(item.id)}
                     className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
                       active
                         ? 'bg-blue-600 text-white'
