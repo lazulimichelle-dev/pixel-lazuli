@@ -451,7 +451,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       const pivotX = element.pivotX ?? 0.5;
       const pivotY = element.pivotY ?? 0.5;
       ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, element.opacity));
+      ctx.globalAlpha = Math.max(0, Math.min(1, element.opacity ?? 1));
       ctx.translate(element.x + pivotX * element.width, element.y + pivotY * element.height);
       ctx.rotate((element.rotation * Math.PI) / 180);
       ctx.drawImage(image, -pivotX * element.width, -pivotY * element.height, element.width, element.height);
