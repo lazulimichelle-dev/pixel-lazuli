@@ -1221,7 +1221,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                     key={item.id}
                     type="button"
                     aria-label={item.label}
-                    onClick={() => setTool(item.id)}
+                    onClick={() => void activateTool(item.id)}
                     className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
                       active
                         ? 'bg-blue-600 text-white'
