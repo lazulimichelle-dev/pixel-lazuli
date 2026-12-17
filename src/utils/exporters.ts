@@ -8,7 +8,7 @@ function numeric(value: unknown, fallback: number): number {
 }
 
 function isElementVisible(element: SceneElement): boolean {
-  const value = (element as SceneElement & { visible?: unknown }).visible;
+  const value = (element as unknown as { visible?: unknown }).visible;
   return value !== false && value !== 0 && value !== 'false' && value !== 'False';
 }
 
