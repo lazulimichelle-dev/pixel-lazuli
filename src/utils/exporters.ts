@@ -159,9 +159,13 @@ export async function exportSceneAsWebM(
     ? 'video/webm;codecs=vp9'
     : 'video/webm';
   const bg = scene.backgroundColor === 'transparent' ? '#FFFFFF' : scene.backgroundColor;
-  const frameDuration = Math.max(40, Math.round((1000 / Math.max(1, fps)) * speedMultiplier));
-  const stream = canvas.captureStream(0);
-  const track = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
+  const safeSpeed = Math.max(1, speedMultiplier || 1);
+  const baseFrameDuration = 1000 / Math.max(1, fps);
+  // Let the browser capture the canvas continuously. Manual requestFrame capture
+  // is unreliable in some Android WebView/Chrome versions and can produce a
+  // nearly empty, one-second recording even when the drawing loop takes longer.
+  const captureFps = 30;
+  const stream = canvas.captureStream(captureFps);
   const recorder = new MediaRecorder(stream, { mimeType });
   const chunks: Blob[] = [];
 
@@ -170,51 +174,31 @@ export async function exportSceneAsWebM(
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
     await drawFrameComposition(ctx, frame, width, height);
-    track.requestFrame?.();
-    await wait(frameDuration * (frame.durationMultiplier || 1));
+    const duration = baseFrameDuration * safeSpeed * Math.max(0.1, frame.durationMultiplier || 1);
+    await wait(duration);
   };
 
   try {
-    await new Promise<void>(async (resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) chunks.push(event.data);
       };
       recorder.onerror = () => reject(new Error('Falha ao gravar o vídeo.'));
       recorder.onstop = () => resolve();
 
-      // If manual frame capture is unavailable, use a timed stream as a safe fallback.
-      if (!track.requestFrame) {
-        stream.getTracks().forEach((mediaTrack) => mediaTrack.stop());
-        const timedStream = canvas.captureStream(Math.max(1, fps));
-        const timedRecorder = new MediaRecorder(timedStream, { mimeType });
-        timedRecorder.ondataavailable = (event) => {
-          if (event.data.size > 0) chunks.push(event.data);
-        };
-        timedRecorder.onerror = () => reject(new Error('Falha ao gravar o vídeo.'));
-        timedRecorder.onstop = () => {
-          timedStream.getTracks().forEach((mediaTrack) => mediaTrack.stop());
-          resolve();
-        };
-        timedRecorder.start();
+      // Small periodic chunks are more reliable for short animations on mobile.
+      recorder.start(250);
+      void (async () => {
         try {
           for (const frame of scene.frames) await drawFrame(frame);
-          timedRecorder.stop();
+          recorder.stop();
         } catch (error) {
-          timedRecorder.stop();
+          if (recorder.state !== 'inactive') recorder.stop();
           reject(error);
         }
-        return;
-      }
-
-      recorder.start();
-      try {
-        for (const frame of scene.frames) await drawFrame(frame);
-        recorder.stop();
-      } catch (error) {
-        recorder.stop();
-        reject(error);
-      }
+      })();
     });
+
     const blob = new Blob(chunks, { type: 'video/webm' });
     if (!blob.size) throw new Error('O vídeo exportado ficou vazio.');
     triggerBlobDownload(blob, `${sanitizeFilename(filename)}.webm`);
