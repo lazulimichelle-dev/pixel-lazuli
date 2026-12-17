@@ -159,7 +159,7 @@ export async function exportSceneAsWebM(
     ? 'video/webm;codecs=vp9'
     : 'video/webm';
   const bg = scene.backgroundColor === 'transparent' ? '#FFFFFF' : scene.backgroundColor;
-  const frameDuration = Math.max(100, Math.round((1000 / Math.max(1, fps)) * speedMultiplier));
+  const frameDuration = Math.max(40, Math.round((1000 / Math.max(1, fps)) * speedMultiplier));
   const stream = canvas.captureStream(0);
   const track = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
   const recorder = new MediaRecorder(stream, { mimeType });
