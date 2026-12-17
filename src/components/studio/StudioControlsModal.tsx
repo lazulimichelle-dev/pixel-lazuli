@@ -87,11 +87,6 @@ export const ColorBrushSheet: React.FC<ColorBrushSheetProps> = ({
       >
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
 
-
-            </div>
-          </div>
-        )}
-
         <div className="flex items-center justify-between">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             Cor, Traço e Papel
@@ -339,7 +334,7 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
       >
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
 
-        {((exportingLabel?.includes('WebM')) || webmDownloadUrl || webmExportError) && (
+        {(exportingLabel?.includes('WebM') || webmDownloadUrl || webmExportError) && (
           <div className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-center justify-center p-5" role="dialog" aria-modal="true" aria-live="polite">
             <div className="w-full max-w-sm rounded-2xl border border-blue-400/30 bg-white dark:bg-[#111930] p-5 shadow-2xl space-y-4">
               {exportingLabel?.includes('WebM') ? (
@@ -376,6 +371,9 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
                   <button type="button" onClick={onClose} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-sm font-bold text-white">Entendi</button>
                 </>
               )}
+            </div>
+          </div>
+        )}
 
         <div className="flex items-center justify-between">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -545,10 +543,9 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
                 type="button"
                 disabled={Boolean(exportingLabel)}
                 onClick={onExportWebm}
-                className="col-span-1 sm:col-span-2 min-h-[58px] px-4 rounded-xl bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 disabled:opacity-50 text-base font-bold text-white transition-all shadow-lg shadow-blue-900/20 flex items-center justify-center gap-2"
+                className="min-h-[46px] px-4 rounded-xl border border-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-50 text-sm font-medium text-blue-700 dark:text-blue-300 transition-colors text-left"
               >
-                <span aria-hidden="true">🎬</span>
-                Criar vídeo WebM
+                Exportar Vídeo WebM
               </button>
             )}
           </div>
