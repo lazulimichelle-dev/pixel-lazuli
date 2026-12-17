@@ -53,6 +53,7 @@ import {
   exportFrameAsPng,
   exportSceneAsGif,
   exportSceneAsWebM,
+  sanitizeFilename,
 } from '../../utils/exporters';
 import { DrawingCanvas, DrawingCanvasHandle } from './DrawingCanvas';
 import { ColorBrushSheet, StudioActionsSheet } from './StudioControlsModal';
@@ -130,11 +131,19 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const [savingState, setSavingState] = useState<'saved' | 'saving'>('saved');
   const [exportingLabel, setExportingLabel] = useState<string | null>(null);
+  const [webmDownload, setWebmDownload] = useState<{ url: string; filename: string } | null>(null);
+  const [webmExportError, setWebmExportError] = useState<string | null>(null);
   const [exportSpeed, setExportSpeed] = useState(5);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
 
   const canvasHandleRef = useRef<DrawingCanvasHandle>(null);
   const saveTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (webmDownload?.url) URL.revokeObjectURL(webmDownload.url);
+    };
+  }, [webmDownload?.url]);
 
   // Sync when opening a different project
   useEffect(() => {
@@ -755,11 +764,20 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const handleExportWebm = async () => {
     try {
+      setWebmExportError(null);
       setExportingLabel('Gravando vídeo WebM...');
-      await exportSceneAsWebM(activeScene, draft.width, draft.height, draft.fps, draft.title, exportSpeed);
-      showToast('Vídeo WebM exportado');
-    } catch {
-      showToast('Não foi possível exportar WebM neste navegador');
+      const blob = await exportSceneAsWebM(activeScene, draft.width, draft.height, draft.fps, exportSpeed);
+      const filename = `${sanitizeFilename(draft.title)}.webm`;
+      const url = URL.createObjectURL(blob);
+      setWebmDownload((previous) => {
+        if (previous?.url) URL.revokeObjectURL(previous.url);
+        return { url, filename };
+      });
+      showToast('Vídeo pronto. Toque em “Baixar vídeo WebM”.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Falha desconhecida ao gerar o vídeo.';
+      setWebmExportError(message);
+      showToast(message);
     } finally {
       setExportingLabel(null);
     }
@@ -1597,6 +1615,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         onExportWebm={handleExportWebm}
         canVideo={canExportVideo()}
         exportingLabel={exportingLabel}
+        webmDownloadUrl={webmDownload?.url || null}
+        webmFilename={webmDownload?.filename || null}
+        webmExportError={webmExportError}
         exportSpeed={exportSpeed}
         onExportSpeedChange={setExportSpeed}
         onImportImageFile={handleImportFile}
