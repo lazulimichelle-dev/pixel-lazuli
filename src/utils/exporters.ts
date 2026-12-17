@@ -174,6 +174,75 @@ export function canExportVideo(): boolean {
   );
 }
 
+type RecorderLifecycleEvent = 'start' | 'stop';
+
+function createRecorderEventWaiter(
+  recorder: MediaRecorder,
+  eventName: RecorderLifecycleEvent,
+  timeoutMs: number,
+  timeoutMessage: string
+): { promise: Promise<void>; cancel: (error: Error) => void } {
+  let cancelWait = (_error: Error) => {};
+
+  const promise = new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let timeoutId: number | undefined;
+
+    const cleanup = () => {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      recorder.removeEventListener(eventName, onEvent);
+      recorder.removeEventListener('error', onError);
+    };
+
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve();
+    };
+
+    const onEvent = () => finish();
+    const onError = (event: Event) => {
+      const detail = (event as Event & { error?: DOMException }).error;
+      finish(new Error(detail?.message || 'O navegador interrompeu a gravação do vídeo.'));
+    };
+
+    cancelWait = (error) => finish(error);
+    recorder.addEventListener(eventName, onEvent);
+    recorder.addEventListener('error', onError);
+    timeoutId = window.setTimeout(() => finish(new Error(timeoutMessage)), timeoutMs);
+  });
+
+  return { promise, cancel: (error) => cancelWait(error) };
+}
+
+async function withTimeout<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<T> {
+  let timeoutId: number | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_resolve, reject) => {
+        timeoutId = window.setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+  }
+}
+
+async function waitForCanvasPaint(): Promise<void> {
+  await withTimeout(
+    new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    2500,
+    'O navegador demorou para preparar um quadro da animação.'
+  );
+}
+
 export async function exportSceneAsWebM(
   scene: AnimationScene,
   width: number,
@@ -195,68 +264,204 @@ export async function exportSceneAsWebM(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-    ? 'video/webm;codecs=vp9'
-    : 'video/webm';
   const bg = scene.backgroundColor === 'transparent' ? '#FFFFFF' : scene.backgroundColor;
   const safeSpeed = Math.max(1, numeric(speedMultiplier, 1));
-  const baseFrameDuration = 1000 / Math.max(1, fps);
+  const baseFrameDuration = 1000 / Math.max(1, numeric(fps, 24));
   const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-  const nextPaint = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-  // Request frames only after the complete composition has been painted. This
-  // avoids Android recording the initial blank canvas or dropping async layers.
-  let stream = canvas.captureStream(0);
-  let videoTrack = stream.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
-  let manualCapture = typeof videoTrack?.requestFrame === 'function';
-  if (!manualCapture) {
-    stream.getTracks().forEach((track) => track.stop());
-    stream = canvas.captureStream(30);
-    videoTrack = stream.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
-  }
-
-  const recorder = new MediaRecorder(stream, { mimeType });
-  const chunks: Blob[] = [];
-  const started = new Promise<void>((resolve, reject) => {
-    recorder.onstart = () => resolve();
-    recorder.onerror = () => reject(new Error('Falha ao gravar o vídeo.'));
-  });
-  const stopped = new Promise<void>((resolve, reject) => {
-    recorder.onstop = () => resolve();
-    recorder.onerror = () => reject(new Error('Falha ao finalizar o vídeo.'));
-  });
-  recorder.ondataavailable = (event) => {
-    if (event.data.size > 0) chunks.push(event.data);
+  const drawFrame = async (frame: AnimationFrame) => {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+    await withTimeout(
+      drawFrameComposition(ctx, frame, width, height),
+      20000,
+      'Uma imagem demorou demais para ser preparada. Verifique os elementos desta animação e tente novamente.'
+    );
+    await waitForCanvasPaint();
   };
 
+  // Prepare the first complete frame before starting MediaRecorder. This avoids
+  // exporting an initial blank frame on browsers that capture automatically.
+  await drawFrame(scene.frames[0]);
+
+  let stream: MediaStream | null = null;
+  let videoTrack: (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
+  let manualCapture = false;
+
+  // Prefer explicit frame requests when the browser supports them. Otherwise,
+  // fall back to a regular 30 FPS canvas stream for Android/browser compatibility.
   try {
-    recorder.start();
-    await started;
+    const manualStream = canvas.captureStream(0);
+    const manualTrack = manualStream.getVideoTracks()[0] as
+      | (MediaStreamTrack & { requestFrame?: () => void })
+      | undefined;
 
-    for (const frame of scene.frames) {
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, width, height);
-      await drawFrameComposition(ctx, frame, width, height);
-      await nextPaint();
-      if (manualCapture) videoTrack?.requestFrame?.();
+    if (typeof manualTrack?.requestFrame === 'function') {
+      stream = manualStream;
+      videoTrack = manualTrack;
+      manualCapture = true;
+    } else {
+      manualStream.getTracks().forEach((track) => track.stop());
+    }
+  } catch {
+    // Use the automatic capture fallback below.
+  }
 
-      const duration = baseFrameDuration * safeSpeed * Math.max(0.1, numeric(frame.durationMultiplier, 1));
-      await wait(duration);
+  if (!stream) {
+    try {
+      stream = canvas.captureStream(30);
+      videoTrack = stream.getVideoTracks()[0] as
+        | (MediaStreamTrack & { requestFrame?: () => void })
+        | undefined;
+    } catch {
+      throw new Error('Este navegador não conseguiu preparar a captura do canvas.');
+    }
+  }
+
+  if (!videoTrack) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw new Error('Não foi possível iniciar a captura de vídeo neste navegador.');
+  }
+
+  let recorder: MediaRecorder | null = null;
+  let recorderError: Error | null = null;
+  let recorderErrorHandler: ((event: Event) => void) | null = null;
+
+  try {
+    const mimeCandidates = [
+      'video/webm;codecs=vp8',
+      'video/webm;codecs=vp9',
+      'video/webm',
+    ];
+    const mimeType = mimeCandidates.find((candidate) => {
+      try {
+        return typeof MediaRecorder.isTypeSupported !== 'function' ||
+          MediaRecorder.isTypeSupported(candidate);
+      } catch {
+        return false;
+      }
+    });
+
+    // Some browsers report codec support but reject the explicit option at
+    // construction time. Retry with the browser's default recorder.
+    try {
+      recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+    } catch (firstError) {
+      try {
+        recorder = new MediaRecorder(stream);
+      } catch {
+        const detail = firstError instanceof Error ? ' ' + firstError.message : '';
+        throw new Error('Não foi possível criar um gravador WebM compatível.' + detail);
+      }
     }
 
-    // Give the encoder time to flush the final requested frame before stopping.
-    await wait(180);
-    recorder.stop();
-    await stopped;
+    const activeRecorder = recorder;
+    const chunks: Blob[] = [];
 
-    const blob = new Blob(chunks, { type: 'video/webm' });
+    recorderErrorHandler = (event: Event) => {
+      const detail = (event as Event & { error?: DOMException }).error;
+      recorderError = new Error(detail?.message || 'Falha durante a gravação do vídeo.');
+    };
+    activeRecorder.addEventListener('error', recorderErrorHandler);
+    activeRecorder.addEventListener('dataavailable', (event: Event) => {
+      const data = (event as BlobEvent).data;
+      if (data && data.size > 0) chunks.push(data);
+    });
+
+    const startWaiter = createRecorderEventWaiter(
+      activeRecorder, 'start', 10000,
+      'O navegador não iniciou a gravação dentro do tempo esperado. Feche outras abas e tente novamente.'
+    );
+
+    try {
+      // Ask the browser to flush data periodically instead of buffering the
+      // entire recording until the final stop event.
+      activeRecorder.start(1000);
+    } catch (error) {
+      startWaiter.cancel(error instanceof Error ? error : new Error('Não foi possível iniciar a gravação.'));
+      await startWaiter.promise.catch(() => undefined);
+      throw error;
+    }
+
+    await startWaiter.promise;
+
+    for (let index = 0; index < scene.frames.length; index += 1) {
+      const frame = scene.frames[index];
+
+      // The first frame was already painted before MediaRecorder started.
+      if (index > 0) await drawFrame(frame);
+      else await waitForCanvasPaint();
+
+      if (recorderError) throw recorderError;
+      if (videoTrack.readyState !== 'live') {
+        throw new Error('A captura de vídeo foi interrompida pelo navegador.');
+      }
+
+      if (manualCapture) videoTrack.requestFrame?.();
+
+      const duration =
+        baseFrameDuration *
+        safeSpeed *
+        Math.max(0.1, numeric(frame.durationMultiplier, 1));
+
+      await wait(duration);
+      if (recorderError) throw recorderError;
+    }
+
+    // Allow the encoder to flush the last frame before waiting for the stop event.
+    await wait(250);
+    if (recorderError) throw recorderError;
+
+    const stopWaiter = createRecorderEventWaiter(
+      activeRecorder, 'stop', 15000,
+      'O navegador não conseguiu finalizar o vídeo. Tente novamente com menos quadros ou feche outras abas.'
+    );
+
+    try {
+      activeRecorder.stop();
+    } catch (error) {
+      stopWaiter.cancel(error instanceof Error ? error : new Error('Não foi possível finalizar a gravação.'));
+      await stopWaiter.promise.catch(() => undefined);
+      throw error;
+    }
+
+    await stopWaiter.promise;
+    if (recorderError) throw recorderError;
+
+    const outputMimeType = activeRecorder.mimeType || mimeType || 'video/webm';
+    if (!outputMimeType.toLowerCase().startsWith('video/webm')) {
+      throw new Error('O navegador selecionou um formato diferente de WebM. Use outro navegador para exportar.');
+    }
+
+    const blob = new Blob(chunks, { type: outputMimeType });
     if (blob.size < 2048) {
       throw new Error('O navegador não conseguiu gravar os quadros. Tente novamente após reabrir o editor.');
     }
-    triggerBlobDownload(blob, `${sanitizeFilename(filename)}.webm`);
+
+    triggerBlobDownload(blob, sanitizeFilename(filename) + '.webm');
   } finally {
-    if (recorder.state !== 'inactive') recorder.stop();
-    stream.getTracks().forEach((mediaTrack) => mediaTrack.stop());
+    if (recorder) {
+      if (recorderErrorHandler) recorder.removeEventListener('error', recorderErrorHandler);
+
+      // Do not leave a live recorder behind when drawing, startup, or encoding fails.
+      if (recorder.state !== 'inactive') {
+        const cleanupWaiter = createRecorderEventWaiter(
+          recorder, 'stop', 3000,
+          'A gravação foi interrompida durante a limpeza.'
+        );
+        try {
+          recorder.stop();
+          await cleanupWaiter.promise;
+        } catch {
+          cleanupWaiter.cancel(new Error('Limpeza da gravação concluída.'));
+          await cleanupWaiter.promise.catch(() => undefined);
+        }
+      }
+    }
+
+    stream?.getTracks().forEach((track) => track.stop());
   }
 }
 
