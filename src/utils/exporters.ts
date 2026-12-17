@@ -384,9 +384,9 @@ export async function exportSceneAsWebM(
     onProgress
   );
 
-  // Mount the recording canvas inside the visible DOM render tree (with tiny 2px
-  // footprint and 0.01 opacity) so Chromium/Android compositors never optimize away
-  // or drop offscreen canvas frames during captureStream().
+  // Mount the recording canvas inside the visible DOM render tree with its exact
+  // export pixel layout scaled down visually so Chromium/Android compositors never
+  // drop frames or introduce aspect/mipmap cropping during captureStream().
   const canvas = document.createElement('canvas');
   canvas.width = exportWidth;
   canvas.height = exportHeight;
@@ -394,8 +394,10 @@ export async function exportSceneAsWebM(
   canvas.style.position = 'fixed';
   canvas.style.left = '0';
   canvas.style.top = '0';
-  canvas.style.width = '2px';
-  canvas.style.height = '2px';
+  canvas.style.width = `${exportWidth}px`;
+  canvas.style.height = `${exportHeight}px`;
+  canvas.style.transform = 'scale(0.005)';
+  canvas.style.transformOrigin = 'top left';
   canvas.style.opacity = '0.01';
   canvas.style.pointerEvents = 'none';
   canvas.style.zIndex = '-1';
@@ -406,6 +408,8 @@ export async function exportSceneAsWebM(
     canvas.remove();
     throw new Error('Canvas 2D indisponível');
   }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   let stream: MediaStream | null = null;
   let recorder: MediaRecorder | null = null;
@@ -415,7 +419,7 @@ export async function exportSceneAsWebM(
 
   try {
     // Paint frame 0 before creating stream and wait for compositor frames
-    ctx.drawImage(renderedFrames[0], 0, 0);
+    ctx.drawImage(renderedFrames[0], 0, 0, exportWidth, exportHeight);
     await waitForAnimationFrame();
     await waitForAnimationFrame();
 
@@ -500,8 +504,8 @@ export async function exportSceneAsWebM(
     let activeIdx = 0;
     const renderLoop = () => {
       if (recorderError || activeRecorder.state !== 'recording') return;
-      ctx.drawImage(renderedFrames[activeIdx], 0, 0);
-      // Slight sub-pixel alpha touch or explicit requestFrame ensures Chromium marks canvas dirty
+      ctx.drawImage(renderedFrames[activeIdx], 0, 0, exportWidth, exportHeight);
+      // Explicit requestFrame ensures Chromium marks canvas dirty even when frame content repeats
       videoTrack.requestFrame?.();
       rafId = requestAnimationFrame(renderLoop);
     };
@@ -511,7 +515,7 @@ export async function exportSceneAsWebM(
 
     for (let index = 0; index < renderedFrames.length; index++) {
       activeIdx = index;
-      ctx.drawImage(renderedFrames[index], 0, 0);
+      ctx.drawImage(renderedFrames[index], 0, 0, exportWidth, exportHeight);
       videoTrack.requestFrame?.();
       onProgress?.(`Gravando quadro ${index + 1} de ${renderedFrames.length}...`);
 

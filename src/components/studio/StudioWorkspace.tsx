@@ -47,7 +47,7 @@ import {
   SceneElement,
   RigPoint,
 } from '../../types/studio';
-import { createBlankDataUrl, createId, generateThumbnailDataUrl } from '../../utils/canvasHelpers';
+import { createBlankDataUrl, createId, generateThumbnailDataUrl, loadImage } from '../../utils/canvasHelpers';
 import {
   canExportVideo,
   exportFrameAsPng,
@@ -172,6 +172,29 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     activeFrameIndex < activeScene.frames.length - 1
       ? activeScene.frames[activeFrameIndex + 1]
       : undefined;
+
+  const isElementOutOfBounds = useCallback(
+    (element: SceneElement) =>
+      element.visible &&
+      (element.x < -1 ||
+        element.y < -1 ||
+        element.x + element.width > draft.width + 1 ||
+        element.y + element.height > draft.height + 1),
+    [draft.width, draft.height]
+  );
+
+  const currentFrameHasOutOfBounds = useMemo(
+    () => sceneElements.some(isElementOutOfBounds),
+    [sceneElements, isElementOutOfBounds]
+  );
+
+  const outOfBoundsFrameCount = useMemo(
+    () =>
+      activeScene.frames.filter((frm) =>
+        (frm.elements || []).some(isElementOutOfBounds)
+      ).length,
+    [activeScene.frames, isElementOutOfBounds]
+  );
 
   const showToast = useCallback((msg: string) => {
     setFeedbackToast(msg);
@@ -354,15 +377,16 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   };
 
   const addSceneElement = useCallback(async (imageDataUrl: string, name: string, kind: SceneElement['kind']) => {
-    const image = new Image();
-    image.src = imageDataUrl;
-    await new Promise<void>((resolve, reject) => {
-      image.onload = () => resolve();
-      image.onerror = () => reject(new Error('Não foi possível abrir a imagem.'));
-    });
-    const scale = Math.min((draft.width * 0.65) / image.width, (draft.height * 0.65) / image.height, 1);
-    const width = Math.max(1, image.width * scale);
-    const height = Math.max(1, image.height * scale);
+    const image = await loadImage(imageDataUrl);
+    const natW = image.naturalWidth || image.width || draft.width;
+    const natH = image.naturalHeight || image.height || draft.height;
+    const targetRatio = kind === 'imported' ? 0.92 : 0.65;
+    const scale =
+      kind === 'imported'
+        ? Math.min((draft.width * targetRatio) / natW, (draft.height * targetRatio) / natH)
+        : Math.min((draft.width * targetRatio) / natW, (draft.height * targetRatio) / natH, 1);
+    const width = Math.max(1, Math.round(natW * scale));
+    const height = Math.max(1, Math.round(natH * scale));
     const element: SceneElement = {
       id: createId('elm'), name, kind, imageDataUrl,
       x: Math.round((draft.width - width) / 2),
@@ -376,6 +400,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       })),
     }));
     persistDraft({ ...draft, scenes: nextScenes }, true);
+    setSelectedElementId(element.id);
     showToast(`${name} adicionado como camada independente`);
   }, [draft, activeScene.id, activeFrame.id, persistDraft, showToast]);
 
@@ -453,19 +478,23 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     }
 
     for (const element of visibleElements) {
-      const image = new Image();
-      image.src = element.imageDataUrl;
-      await new Promise<void>((resolve, reject) => {
-        image.onload = () => resolve();
-        image.onerror = () => reject(new Error(`Não foi possível carregar ${element.name}.`));
-      });
+      const image = await loadImage(element.imageDataUrl);
       const pivotX = element.pivotX ?? 0.5;
       const pivotY = element.pivotY ?? 0.5;
+      const boxW = Math.max(1, element.width);
+      const boxH = Math.max(1, element.height);
+      const natW = image.naturalWidth || image.width || boxW;
+      const natH = image.naturalHeight || image.height || boxH;
+      const containScale = natW > 0 && natH > 0 ? Math.min(boxW / natW, boxH / natH) : 1;
+      const drawW = natW > 0 && natH > 0 ? natW * containScale : boxW;
+      const drawH = natW > 0 && natH > 0 ? natH * containScale : boxH;
+      const offsetX = (boxW - drawW) / 2;
+      const offsetY = (boxH - drawH) / 2;
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, element.opacity ?? 1));
-      ctx.translate(element.x + pivotX * element.width, element.y + pivotY * element.height);
+      ctx.translate(element.x + pivotX * boxW, element.y + pivotY * boxH);
       ctx.rotate((element.rotation * Math.PI) / 180);
-      ctx.drawImage(image, -pivotX * element.width, -pivotY * element.height, element.width, element.height);
+      ctx.drawImage(image, -pivotX * boxW + offsetX, -pivotY * boxH + offsetY, drawW, drawH);
       ctx.restore();
     }
 
@@ -508,6 +537,99 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       })),
     }));
     persistDraft({ ...draft, scenes: nextScenes }, immediate);
+  };
+
+  const fitElementToFrame = async (element: SceneElement) => {
+    try {
+      const img = await loadImage(element.imageDataUrl);
+      const natW = img.naturalWidth || img.width || element.width || draft.width;
+      const natH = img.naturalHeight || img.height || element.height || draft.height;
+      const containScale = Math.min(draft.width / natW, draft.height / natH);
+      const width = Math.max(20, Math.round(natW * containScale));
+      const height = Math.max(20, Math.round(natH * containScale));
+      updateSceneElement(
+        element.id,
+        {
+          x: Math.round((draft.width - width) / 2),
+          y: Math.round((draft.height - height) / 2),
+          width,
+          height,
+          rotation: 0,
+        },
+        true
+      );
+      showToast('Camada enquadrada inteira no quadro.');
+    } catch {
+      const containScale = Math.min(draft.width / Math.max(1, element.width), draft.height / Math.max(1, element.height), 1);
+      const width = Math.max(20, Math.round(element.width * containScale));
+      const height = Math.max(20, Math.round(element.height * containScale));
+      updateSceneElement(
+        element.id,
+        {
+          x: Math.round((draft.width - width) / 2),
+          y: Math.round((draft.height - height) / 2),
+          width,
+          height,
+          rotation: 0,
+        },
+        true
+      );
+      showToast('Camada enquadrada no quadro.');
+    }
+  };
+
+  const fitAllOutOfBoundsElementsInScene = async () => {
+    let adjustedFrames = 0;
+    const nextFrames = await Promise.all(
+      activeScene.frames.map(async (frm) => {
+        const els = frm.elements || [];
+        if (!els.some(isElementOutOfBounds)) return frm;
+        adjustedFrames += 1;
+        const fittedEls = await Promise.all(
+          els.map(async (elm) => {
+            if (!isElementOutOfBounds(elm)) return elm;
+            try {
+              const img = await loadImage(elm.imageDataUrl);
+              const natW = img.naturalWidth || img.width || elm.width || draft.width;
+              const natH = img.naturalHeight || img.height || elm.height || draft.height;
+              const containScale = Math.min(draft.width / natW, draft.height / natH);
+              const width = Math.max(20, Math.round(natW * containScale));
+              const height = Math.max(20, Math.round(natH * containScale));
+              return {
+                ...elm,
+                x: Math.round((draft.width - width) / 2),
+                y: Math.round((draft.height - height) / 2),
+                width,
+                height,
+                rotation: 0,
+              };
+            } catch {
+              const containScale = Math.min(draft.width / Math.max(1, elm.width), draft.height / Math.max(1, elm.height), 1);
+              const width = Math.max(20, Math.round(elm.width * containScale));
+              const height = Math.max(20, Math.round(elm.height * containScale));
+              return {
+                ...elm,
+                x: Math.round((draft.width - width) / 2),
+                y: Math.round((draft.height - height) / 2),
+                width,
+                height,
+                rotation: 0,
+              };
+            }
+          })
+        );
+        return { ...frm, elements: fittedEls };
+      })
+    );
+    if (!adjustedFrames) {
+      showToast('Todos os quadros já estão bem enquadrados.');
+      return;
+    }
+    const nextScenes = draft.scenes.map((sc) =>
+      sc.id === activeScene.id ? { ...sc, frames: nextFrames } : sc
+    );
+    persistDraft({ ...draft, scenes: nextScenes }, true);
+    showToast(`Enquadramento ajustado em ${adjustedFrames} ${adjustedFrames === 1 ? 'quadro' : 'quadros'}.`);
   };
 
   const getElementWorldPoint = (element: SceneElement, pointId?: string) => {
@@ -749,6 +871,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   }, [activeScene, activeFrame.id]);
 
   const handleExportPng = async (includeBg: boolean) => {
+    setIsPlaying(false);
     const liveDataUrl = canvasHandleRef.current?.getImageDataUrl() || activeFrame.imageDataUrl;
     await exportFrameAsPng(
       liveDataUrl,
@@ -764,6 +887,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const handleExportGif = async () => {
     try {
+      setIsPlaying(false);
       setExportingLabel('Gerando GIF animado...');
       const exportScene = getExportSceneSnapshot();
       await exportSceneAsGif(exportScene, draft.width, draft.height, draft.fps, draft.title, exportSpeed);
@@ -777,6 +901,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const handleExportWebm = async () => {
     try {
+      setIsPlaying(false);
       setWebmExportError(null);
       setWebmDownload((previous) => {
         if (previous?.url) URL.revokeObjectURL(previous.url);
@@ -1083,6 +1208,20 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               <button type="button" onClick={() => setLayersOpen((open) => !open)} className="min-h-10 rounded-xl border border-slate-700 bg-[#0D1428]/95 px-3 text-xs font-semibold text-slate-100 shadow-lg">
                 <Layers className="mr-2 inline h-4 w-4 text-blue-300" /> Camadas ({sceneElements.length})
               </button>
+              {currentFrameHasOutOfBounds && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = (selectedElement && isElementOutOfBounds(selectedElement))
+                      ? selectedElement
+                      : sceneElements.find(isElementOutOfBounds);
+                    if (target) void fitElementToFrame(target);
+                  }}
+                  className="min-h-10 rounded-xl border border-amber-400/50 bg-amber-500 px-3 text-xs font-bold text-slate-950 shadow-lg hover:bg-amber-400"
+                >
+                  Enquadrar imagem no quadro
+                </button>
+              )}
               {layersOpen && (
                 <div className="mt-2 w-[min(88vw,300px)] max-h-[62vh] overflow-y-auto rounded-2xl border border-slate-700 bg-[#0D1428]/[.97] p-3 shadow-2xl">
                   <div className="mb-3 flex items-center justify-between gap-2">
@@ -1125,7 +1264,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                               onPointerUp={endCropDrag}
                               onPointerCancel={endCropDrag}
                             >
-                              <img src={selectedElement.imageDataUrl} alt="Prévia da imagem para recorte" draggable={false} className="absolute inset-0 h-full w-full object-fill pointer-events-none" />
+                              <img src={selectedElement.imageDataUrl} alt="Prévia da imagem para recorte" draggable={false} className="absolute inset-0 h-full w-full object-contain pointer-events-none" />
                               <div className="absolute inset-0 bg-black/35 pointer-events-none" />
                               <div
                                 className="absolute border-2 border-blue-300 bg-blue-400/10 shadow-[0_0_0_999px_rgba(0,0,0,.35)] cursor-move"
@@ -1184,9 +1323,27 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                   {selectedElement && (
                     <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
                       <p className="text-xs font-semibold text-slate-200">Ajustar: {selectedElement.name}</p>
+                      <button type="button" disabled={selectedElement.locked} onClick={() => void fitElementToFrame(selectedElement)} className="w-full min-h-10 rounded-lg bg-blue-600/20 border border-blue-500/40 text-xs font-semibold text-blue-200 hover:bg-blue-600/30 disabled:opacity-40">⤢ Encaixar inteiro no quadro</button>
                       <button type="button" disabled={selectedElement.locked} onClick={() => setPixelEditorOpen(true)} className="w-full min-h-10 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-xs font-semibold text-emerald-200 disabled:opacity-40">✎ Editar pixels da figura</button>
-                      {([{label:'Horizontal',key:'x',min:0,max:draft.width},{label:'Vertical',key:'y',min:0,max:draft.height},{label:'Largura',key:'width',min:20,max:draft.width},{label:'Altura',key:'height',min:20,max:draft.height},{label:'Rotação',key:'rotation',min:-180,max:180},{label:'Opacidade',key:'opacity',min:0,max:1}] as const).map((control) => (
-                        <label key={control.key} className="block text-[11px] text-slate-400">{control.label}{control.key === 'opacity' ? ` · ${Math.round(selectedElement.opacity * 100)}%` : ''}
+                      {([
+                        { label: 'Horizontal', key: 'x', min: -draft.width, max: draft.width },
+                        { label: 'Vertical', key: 'y', min: -draft.height, max: draft.height },
+                        { label: 'Largura', key: 'width', min: 20, max: Math.max(draft.width * 2, Math.ceil(selectedElement.width)) },
+                        { label: 'Altura', key: 'height', min: 20, max: Math.max(draft.height * 2, Math.ceil(selectedElement.height)) },
+                        { label: 'Rotação', key: 'rotation', min: -180, max: 180 },
+                        { label: 'Opacidade', key: 'opacity', min: 0, max: 1 },
+                      ] as const).map((control) => (
+                        <label key={control.key} className="block text-[11px] text-slate-400">
+                          <span className="flex items-center justify-between">
+                            <span>{control.label}</span>
+                            <span className="font-mono-nums text-slate-300">
+                              {control.key === 'opacity'
+                                ? `${Math.round(selectedElement.opacity * 100)}%`
+                                : control.key === 'rotation'
+                                ? `${Math.round(selectedElement.rotation)}°`
+                                : `${Math.round(selectedElement[control.key])}px`}
+                            </span>
+                          </span>
                           <input type="range" min={control.min} max={control.max} step={control.key === 'opacity' ? 0.05 : 1} value={selectedElement[control.key]} disabled={selectedElement.locked} onChange={(event) => updateSceneElement(selectedElement.id, { [control.key]: Number(event.target.value) })} className="mt-1 w-full accent-blue-500 disabled:opacity-30" />
                         </label>
                       ))}
@@ -1510,8 +1667,14 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                       aria-label={`Prévia de ${frm.name}`}
                     >
                       <div
-                        className="relative max-w-full max-h-full"
-                        style={{ aspectRatio: `${draft.width} / ${draft.height}`, width: '100%', height: '100%' }}
+                        className="relative overflow-hidden"
+                        style={{
+                          aspectRatio: `${draft.width} / ${draft.height}`,
+                          height: draft.width / draft.height >= 1.45 ? 'auto' : '100%',
+                          width: draft.width / draft.height >= 1.45 ? '100%' : 'auto',
+                          maxWidth: '100%',
+                          maxHeight: '100%',
+                        }}
                       >
                         {frm.imageDataUrl && (
                           <img
@@ -1535,6 +1698,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                               opacity: element.opacity ?? 1,
                               transform: `rotate(${element.rotation || 0}deg)`,
                               transformOrigin: `${(element.pivotX ?? 0.5) * 100}% ${(element.pivotY ?? 0.5) * 100}%`,
+                              objectFit: 'contain',
                             }}
                           />
                         ))}
@@ -1657,6 +1821,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         availableCharacters={availableCharacters}
         onStampCharacter={handleStampCharacter}
         onInsertRiggedTemplate={handleInsertRiggedTemplate}
+        outOfBoundsFrameCount={outOfBoundsFrameCount}
+        onFitOutOfBoundsElements={() => void fitAllOutOfBoundsElementsInScene()}
       />
 
       {/* Clear Canvas Confirmation */}
@@ -1706,8 +1872,10 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           }}
         >
           <div
-            className="relative max-w-3xl w-full aspect-[4/3] max-h-[75vh] rounded-2xl overflow-hidden border border-slate-700 shadow-2xl flex items-center justify-center"
+            className="relative rounded-2xl overflow-hidden border border-slate-700 shadow-2xl flex items-center justify-center"
             style={{
+              aspectRatio: `${draft.width} / ${draft.height}`,
+              width: `min(92vw, 48rem, calc(72vh * ${draft.width} / ${draft.height}))`,
               backgroundColor:
                 activeScene.backgroundColor === 'transparent'
                   ? '#0F172A'
@@ -1719,7 +1887,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               <img
                 src={activeFrame.imageDataUrl}
                 alt={activeFrame.name}
-                className="absolute inset-0 w-full h-full object-contain"
+                className="absolute inset-0 w-full h-full object-fill"
               />
             )}
             {(activeFrame.elements || []).filter((element) => element.visible).map((element) => (

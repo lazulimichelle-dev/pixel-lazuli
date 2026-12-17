@@ -99,11 +99,20 @@ export async function generateThumbnailDataUrl(
       const image = await loadImage(element.imageDataUrl);
       const pivotX = element.pivotX ?? 0.5;
       const pivotY = element.pivotY ?? 0.5;
+      const boxW = Math.max(1, element.width * scale);
+      const boxH = Math.max(1, element.height * scale);
+      const natW = image.naturalWidth || image.width || boxW;
+      const natH = image.naturalHeight || image.height || boxH;
+      const containScale = natW > 0 && natH > 0 ? Math.min(boxW / natW, boxH / natH) : 1;
+      const drawW = natW > 0 && natH > 0 ? natW * containScale : boxW;
+      const drawH = natW > 0 && natH > 0 ? natH * containScale : boxH;
+      const offsetX = (boxW - drawW) / 2;
+      const offsetY = (boxH - drawH) / 2;
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, element.opacity ?? 1));
       ctx.translate((element.x + pivotX * element.width) * scale, (element.y + pivotY * element.height) * scale);
       ctx.rotate(((element.rotation || 0) * Math.PI) / 180);
-      ctx.drawImage(image, -pivotX * element.width * scale, -pivotY * element.height * scale, element.width * scale, element.height * scale);
+      ctx.drawImage(image, -pivotX * boxW + offsetX, -pivotY * boxH + offsetY, drawW, drawH);
       ctx.restore();
     } catch {
       // Skip only the invalid layer; keep the rest of the preview.

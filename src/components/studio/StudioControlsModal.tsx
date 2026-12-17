@@ -300,6 +300,8 @@ interface PreservationAndExportModalProps {
   availableCharacters: StudioProject[];
   onStampCharacter: (imageDataUrl: string) => void;
   onInsertRiggedTemplate: (templateId: string) => void;
+  outOfBoundsFrameCount?: number;
+  onFitOutOfBoundsElements?: () => void;
 }
 
 export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
@@ -322,6 +324,8 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
   availableCharacters,
   onStampCharacter,
   onInsertRiggedTemplate,
+  outOfBoundsFrameCount = 0,
+  onFitOutOfBoundsElements,
 }) => {
   if (!open) return null;
 
@@ -363,7 +367,8 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
                     loop
                     muted
                     playsInline
-                    className="w-full max-h-48 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-950 object-contain"
+                    style={{ aspectRatio: `${project.width} / ${project.height}` }}
+                    className="w-full max-h-56 mx-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-950 object-contain"
                   />
                   <a href={webmDownloadUrl} download={webmFilename} className="min-h-[54px] w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-base font-bold text-white flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/20">
                     <span aria-hidden="true">⬇</span>
@@ -507,6 +512,24 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
             >
               <span>Baixar vídeo WebM</span>
             </a>
+          )}
+          {outOfBoundsFrameCount > 0 && onFitOutOfBoundsElements && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+              <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-200">
+                <strong>{outOfBoundsFrameCount}</strong>{' '}
+                {outOfBoundsFrameCount === 1
+                  ? 'quadro tem imagem ampliada passando da borda do vídeo.'
+                  : 'quadros têm imagens ampliadas passando da borda do vídeo.'}{' '}
+                Você pode enquadrar tudo automaticamente para nada sair cortado.
+              </p>
+              <button
+                type="button"
+                onClick={onFitOutOfBoundsElements}
+                className="min-h-[40px] w-full rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition-colors"
+              >
+                Ajustar enquadramento de todos os quadros
+              </button>
+            </div>
           )}
           <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 px-3 py-2.5">
             <span className="min-w-0">

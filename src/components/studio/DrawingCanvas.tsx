@@ -196,7 +196,6 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
 
-      const key = `${frameId}::${isPlaying ? frameImageDataUrl.slice(0, 64) : 'edit'}`;
       // Always redraw during playback, or when switching frames
       if (!isPlaying && loadedFrameKeyRef.current === frameId) {
         return;
@@ -444,9 +443,17 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         const selected = tool === 'select' ? sceneElements.find((item) => item.id === selectedElementId && item.visible && !item.locked) : undefined;
         if (selected) {
           const mid = clientToCanvasPoint(midX, midY, 0.5);
-          elementPinchStartRef.current = { id: selected.id, dist: Math.max(1, dist), midX: mid.x, midY: mid.y, x: selected.x, y: selected.y, width: selected.width, height: selected.height, rotation: selected.rotation, angle: Math.atan2(p2.clientY - p1.clientY, p2.clientX - p1.clientX) };
-          pinchStartRef.current = null;
-          return;
+          const margin = 36;
+          const onElement =
+            mid.x >= selected.x - margin &&
+            mid.x <= selected.x + selected.width + margin &&
+            mid.y >= selected.y - margin &&
+            mid.y <= selected.y + selected.height + margin;
+          if (onElement) {
+            elementPinchStartRef.current = { id: selected.id, dist: Math.max(1, dist), midX: mid.x, midY: mid.y, x: selected.x, y: selected.y, width: selected.width, height: selected.height, rotation: selected.rotation, angle: Math.atan2(p2.clientY - p1.clientY, p2.clientX - p1.clientX) };
+            pinchStartRef.current = null;
+            return;
+          }
         }
         elementPinchStartRef.current = null;
         pinchStartRef.current = {
@@ -772,6 +779,21 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             className={`absolute inset-0 ${backgroundColor === 'transparent' ? 'canvas-checkerboard' : ''}`}
             style={backgroundColor !== 'transparent' ? { backgroundColor } : undefined}
           />
+
+          {/* Subtle clipping warning border when a visible element extends outside canvas bounds */}
+          {sceneElements.some(
+            (item) =>
+              item.visible &&
+              (item.x < -1 ||
+                item.y < -1 ||
+                item.x + item.width > width + 1 ||
+                item.y + item.height > height + 1)
+          ) && (
+            <div
+              title="Há imagem saindo fora da borda do quadro"
+              className="pointer-events-none absolute inset-0 z-20 border-2 border-dashed border-amber-400/70"
+            />
+          )}
 
           {/* Independent scene elements: ordered from back to front. */}
           {sceneElements.filter((item) => item.visible).map((item) => (
