@@ -1,4 +1,4 @@
-import { AnimationFrame } from '../types/studio';
+import { AnimationFrame, SceneElement } from '../types/studio';
 
 export function createId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -49,7 +49,7 @@ export async function renderFrameToCanvas(
  * Generates a small thumbnail (max 240px) with background for project cards.
  */
 export async function generateThumbnailDataUrl(
-  frameImageDataUrl: string,
+  frame: AnimationFrame,
   width: number,
   height: number,
   backgroundColor: string
@@ -62,7 +62,7 @@ export async function generateThumbnailDataUrl(
   canvas.width = tw;
   canvas.height = th;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return frameImageDataUrl;
+  if (!ctx) return frame.imageDataUrl || '';
 
   if (backgroundColor && backgroundColor !== 'transparent') {
     ctx.fillStyle = backgroundColor;
@@ -72,12 +72,29 @@ export async function generateThumbnailDataUrl(
     ctx.fillRect(0, 0, tw, th);
   }
 
-  if (frameImageDataUrl) {
+  if (frame.imageDataUrl) {
     try {
-      const img = await loadImage(frameImageDataUrl);
+      const img = await loadImage(frame.imageDataUrl);
       ctx.drawImage(img, 0, 0, tw, th);
     } catch {
-      // ignore
+      // Ignore an invalid base image but still render independent layers.
+    }
+  }
+
+  for (const element of (frame.elements || []) as SceneElement[]) {
+    if (!element.visible || !element.imageDataUrl) continue;
+    try {
+      const image = await loadImage(element.imageDataUrl);
+      const pivotX = element.pivotX ?? 0.5;
+      const pivotY = element.pivotY ?? 0.5;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, element.opacity ?? 1));
+      ctx.translate((element.x + pivotX * element.width) * scale, (element.y + pivotY * element.height) * scale);
+      ctx.rotate(((element.rotation || 0) * Math.PI) / 180);
+      ctx.drawImage(image, -pivotX * element.width * scale, -pivotY * element.height * scale, element.width * scale, element.height * scale);
+      ctx.restore();
+    } catch {
+      // Skip only the invalid layer; keep the rest of the preview.
     }
   }
   return canvas.toDataURL('image/png');
