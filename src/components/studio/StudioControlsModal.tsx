@@ -288,12 +288,14 @@ interface PreservationAndExportModalProps {
   onExportPng: (includeBg: boolean) => void;
   onExportGif: () => void;
   onExportWebm: () => void;
+  onExportMp4: () => void;
   canVideo: boolean;
+  canMp4: boolean;
   exportingLabel: string | null;
-  webmDownloadUrl: string | null;
-  webmFilename: string | null;
-  webmExportError: string | null;
-  onDismissWebmStatus: () => void;
+  videoDownloadUrl: string | null;
+  videoFilename: string | null;
+  videoExportError: string | null;
+  onDismissVideoStatus: () => void;
   exportSpeed: number;
   onExportSpeedChange: (speed: number) => void;
   onImportImageFile: (file: File) => void;
@@ -312,12 +314,14 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
   onExportPng,
   onExportGif,
   onExportWebm,
+  onExportMp4,
   canVideo,
+  canMp4,
   exportingLabel,
-  webmDownloadUrl,
-  webmFilename,
-  webmExportError,
-  onDismissWebmStatus,
+  videoDownloadUrl,
+  videoFilename,
+  videoExportError,
+  onDismissVideoStatus,
   exportSpeed,
   onExportSpeedChange,
   onImportImageFile,
@@ -328,6 +332,8 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
   onFitOutOfBoundsElements,
 }) => {
   if (!open) return null;
+
+  const isExportingVideo = Boolean(exportingLabel && (exportingLabel.includes('WebM') || exportingLabel.includes('MP4') || exportingLabel.includes('quadro')));
 
   return (
     <div
@@ -340,10 +346,10 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
       >
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
 
-        {(exportingLabel?.includes('WebM') || webmDownloadUrl || webmExportError) && (
+        {(isExportingVideo || videoDownloadUrl || videoExportError) && (
           <div className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-center justify-center p-5" role="dialog" aria-modal="true" aria-live="polite">
             <div className="w-full max-w-sm rounded-2xl border border-blue-400/30 bg-white dark:bg-[#111930] p-5 shadow-2xl space-y-4">
-              {exportingLabel?.includes('WebM') ? (
+              {isExportingVideo ? (
                 <>
                   <div className="flex items-center gap-3">
                     <div className="h-10 w-10 shrink-0 rounded-full border-4 border-blue-200 border-t-blue-600 animate-spin" />
@@ -354,14 +360,14 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
                   </div>
                   <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">Mantenha esta tela aberta enquanto os quadros são processados.</p>
                 </>
-              ) : webmDownloadUrl && webmFilename ? (
+              ) : videoDownloadUrl && videoFilename ? (
                 <>
                   <div className="text-center space-y-1">
                     <h3 className="text-lg font-bold text-slate-900 dark:text-white">Seu vídeo está pronto!</h3>
                     <p className="text-sm text-slate-500 dark:text-slate-400">Confira a prévia abaixo e toque para salvar no dispositivo.</p>
                   </div>
                   <video
-                    src={webmDownloadUrl}
+                    src={videoDownloadUrl}
                     controls
                     autoPlay
                     loop
@@ -370,19 +376,19 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
                     style={{ aspectRatio: `${project.width} / ${project.height}` }}
                     className="w-full max-h-56 mx-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-950 object-contain"
                   />
-                  <a href={webmDownloadUrl} download={webmFilename} className="min-h-[54px] w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-base font-bold text-white flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/20">
+                  <a href={videoDownloadUrl} download={videoFilename} className="min-h-[54px] w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-base font-bold text-white flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/20">
                     <span aria-hidden="true">⬇</span>
-                    Baixar vídeo
+                    Baixar vídeo ({videoFilename.toLowerCase().endsWith('.mp4') ? 'MP4' : 'WebM'})
                   </a>
-                  <button type="button" onClick={() => { onDismissWebmStatus(); onClose(); }} className="w-full min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200">Fechar</button>
+                  <button type="button" onClick={() => { onDismissVideoStatus(); onClose(); }} className="w-full min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200">Fechar</button>
                 </>
               ) : (
                 <>
                   <div className="text-center space-y-2">
                     <h3 className="text-lg font-bold text-slate-900 dark:text-white">Não foi possível gerar o vídeo</h3>
-                    <p role="alert" className="text-sm leading-relaxed text-rose-600 dark:text-rose-300">{webmExportError}</p>
+                    <p role="alert" className="text-sm leading-relaxed text-rose-600 dark:text-rose-300">{videoExportError}</p>
                   </div>
-                  <button type="button" onClick={onDismissWebmStatus} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-sm font-bold text-white">Entendi</button>
+                  <button type="button" onClick={onDismissVideoStatus} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-sm font-bold text-white">Entendi</button>
                 </>
               )}
             </div>
@@ -499,18 +505,18 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
               {exportingLabel}
             </p>
           )}
-          {webmExportError && (
+          {videoExportError && (
             <p role="alert" className="rounded-lg border border-rose-400/30 bg-rose-50 dark:bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              {webmExportError}
+              {videoExportError}
             </p>
           )}
-          {webmDownloadUrl && webmFilename && (
+          {videoDownloadUrl && videoFilename && (
             <a
-              href={webmDownloadUrl}
-              download={webmFilename}
+              href={videoDownloadUrl}
+              download={videoFilename}
               className="min-h-[48px] w-full px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white flex items-center justify-center gap-2"
             >
-              <span>Baixar vídeo WebM</span>
+              <span>Baixar vídeo {videoFilename.toLowerCase().endsWith('.mp4') ? 'MP4' : 'WebM'}</span>
             </a>
           )}
           {outOfBoundsFrameCount > 0 && onFitOutOfBoundsElements && (
@@ -570,12 +576,22 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
             >
               Exportar Animação GIF
             </button>
+            {canMp4 && (
+              <button
+                type="button"
+                disabled={Boolean(exportingLabel)}
+                onClick={onExportMp4}
+                className="min-h-[46px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-sm font-semibold text-white transition-colors text-left"
+              >
+                Exportar Vídeo MP4 (H.264 + AAC)
+              </button>
+            )}
             {canVideo && (
               <button
                 type="button"
                 disabled={Boolean(exportingLabel)}
                 onClick={onExportWebm}
-                className="min-h-[46px] px-4 rounded-xl border border-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-50 text-sm font-medium text-blue-700 dark:text-blue-300 transition-colors text-left"
+                className="min-h-[46px] px-4 rounded-xl border border-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20 disabled:opacity-50 text-sm font-medium text-blue-700 dark:text-blue-300 transition-colors text-left sm:col-span-2"
               >
                 Exportar Vídeo WebM
               </button>

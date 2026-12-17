@@ -49,9 +49,11 @@ import {
 } from '../../types/studio';
 import { createBlankDataUrl, createId, generateThumbnailDataUrl, loadImage } from '../../utils/canvasHelpers';
 import {
+  canExportMp4,
   canExportVideo,
   exportFrameAsPng,
   exportSceneAsGif,
+  exportSceneAsMp4,
   exportSceneAsWebM,
   sanitizeFilename,
 } from '../../utils/exporters';
@@ -894,6 +896,40 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       showToast('Animação GIF exportada');
     } catch {
       showToast('Erro ao gerar GIF');
+    } finally {
+      setExportingLabel(null);
+    }
+  };
+
+  const handleExportMp4 = async () => {
+    try {
+      setIsPlaying(false);
+      setWebmExportError(null);
+      setWebmDownload((previous) => {
+        if (previous?.url) URL.revokeObjectURL(previous.url);
+        return null;
+      });
+      setExportingLabel('Preparando vídeo MP4 (H.264 + AAC)...');
+      const exportScene = getExportSceneSnapshot();
+      const blob = await exportSceneAsMp4(
+        exportScene,
+        draft.width,
+        draft.height,
+        draft.fps,
+        exportSpeed,
+        setExportingLabel
+      );
+      const filename = `${sanitizeFilename(draft.title)}.mp4`;
+      const url = URL.createObjectURL(blob);
+      setWebmDownload((previous) => {
+        if (previous?.url) URL.revokeObjectURL(previous.url);
+        return { url, filename };
+      });
+      showToast('Vídeo MP4 pronto! Confira a prévia e toque em “Baixar vídeo”.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Falha desconhecida ao gerar o vídeo MP4.';
+      setWebmExportError(message);
+      showToast(message);
     } finally {
       setExportingLabel(null);
     }
@@ -1803,12 +1839,14 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         onExportPng={handleExportPng}
         onExportGif={handleExportGif}
         onExportWebm={handleExportWebm}
+        onExportMp4={handleExportMp4}
         canVideo={canExportVideo()}
+        canMp4={canExportMp4()}
         exportingLabel={exportingLabel}
-        webmDownloadUrl={webmDownload?.url || null}
-        webmFilename={webmDownload?.filename || null}
-        webmExportError={webmExportError}
-        onDismissWebmStatus={() => {
+        videoDownloadUrl={webmDownload?.url || null}
+        videoFilename={webmDownload?.filename || null}
+        videoExportError={webmExportError}
+        onDismissVideoStatus={() => {
           setWebmExportError(null);
           setWebmDownload((previous) => {
             if (previous?.url) URL.revokeObjectURL(previous.url);

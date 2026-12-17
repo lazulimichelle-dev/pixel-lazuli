@@ -1,3 +1,4 @@
+import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { AnimationFrame, AnimationScene, SceneElement, StudioProject } from '../types/studio';
 import { loadImage } from './canvasHelpers';
 import { encodeAnimatedGif, GifFrameInput } from './gifEncoder';
@@ -581,6 +582,447 @@ export async function exportSceneAsWebM(
     }
     stream?.getTracks().forEach((track) => track.stop());
     canvas.remove();
+  }
+}
+
+export function canExportMp4(): boolean {
+  const hasWebCodecs = typeof VideoEncoder === 'function' && typeof VideoFrame === 'function';
+  const hasMp4Recorder =
+    canExportVideo() &&
+    typeof MediaRecorder.isTypeSupported === 'function' &&
+    (MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42E01E,mp4a.40.2') ||
+      MediaRecorder.isTypeSupported('video/mp4;codecs=avc1,mp4a.40.2') ||
+      MediaRecorder.isTypeSupported('video/mp4;codecs=h264,aac') ||
+      MediaRecorder.isTypeSupported('video/mp4'));
+  return hasWebCodecs || hasMp4Recorder;
+}
+
+async function findSupportedH264Config(
+  width: number,
+  height: number,
+  bitrate: number,
+  framerate: number
+): Promise<VideoEncoderConfig | null> {
+  if (typeof VideoEncoder !== 'function' || typeof VideoEncoder.isConfigSupported !== 'function') {
+    return null;
+  }
+  const codecs = [
+    'avc1.42002a',
+    'avc1.4d002a',
+    'avc1.64002a',
+    'avc1.42E01E',
+    'avc1.42001f',
+    'avc1.4d001f',
+    'avc1.64001f',
+  ];
+  const hwModes: HardwareAcceleration[] = ['prefer-hardware', 'no-preference', 'prefer-software'];
+  for (const hardwareAcceleration of hwModes) {
+    for (const codec of codecs) {
+      const config: VideoEncoderConfig = {
+        codec,
+        width,
+        height,
+        bitrate,
+        framerate,
+        hardwareAcceleration,
+        avc: { format: 'avc' },
+      };
+      try {
+        const support = await VideoEncoder.isConfigSupported(config);
+        if (support.supported) {
+          return support.config || config;
+        }
+      } catch {
+        // Probe next H.264 profile/level
+      }
+    }
+  }
+  return null;
+}
+
+async function findSupportedAacConfig(): Promise<AudioEncoderConfig | null> {
+  if (
+    typeof AudioEncoder !== 'function' ||
+    typeof AudioEncoder.isConfigSupported !== 'function' ||
+    typeof AudioData !== 'function'
+  ) {
+    return null;
+  }
+  const candidates: AudioEncoderConfig[] = [
+    { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128_000 },
+    { codec: 'mp4a.40.2', sampleRate: 44100, numberOfChannels: 2, bitrate: 128_000 },
+    { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 1, bitrate: 96_000 },
+    { codec: 'mp4a.40.2', sampleRate: 44100, numberOfChannels: 1, bitrate: 96_000 },
+  ];
+  for (const config of candidates) {
+    try {
+      const support = await AudioEncoder.isConfigSupported(config);
+      if (support.supported) {
+        return support.config || config;
+      }
+    } catch {
+      // Probe next AAC configuration
+    }
+  }
+  return null;
+}
+
+function getSupportedMp4RecorderMime(): string | undefined {
+  if (!canExportVideo()) return undefined;
+  const candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1.4d002a,mp4a.40.2',
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4;codecs=h264,aac',
+    'video/mp4',
+  ];
+  return candidates.find((candidate) => {
+    try {
+      return typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(candidate);
+    } catch {
+      return false;
+    }
+  });
+}
+
+async function recordPreRenderedFramesAsMp4(
+  renderedFrames: HTMLCanvasElement[],
+  frameDurationsMs: number[],
+  exportWidth: number,
+  exportHeight: number,
+  mimeType: string,
+  onProgress?: (message: string) => void
+): Promise<Blob> {
+  const canvas = document.createElement('canvas');
+  canvas.width = exportWidth;
+  canvas.height = exportHeight;
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.style.position = 'fixed';
+  canvas.style.left = '0';
+  canvas.style.top = '0';
+  canvas.style.width = `${exportWidth}px`;
+  canvas.style.height = `${exportHeight}px`;
+  canvas.style.transform = 'scale(0.005)';
+  canvas.style.transformOrigin = 'top left';
+  canvas.style.opacity = '0.01';
+  canvas.style.pointerEvents = 'none';
+  canvas.style.zIndex = '-1';
+  document.body.appendChild(canvas);
+
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) {
+    canvas.remove();
+    throw new Error('Canvas 2D indisponível');
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  let stream: MediaStream | null = null;
+  let audioCtx: AudioContext | null = null;
+  let recorder: MediaRecorder | null = null;
+  let recorderError: Error | null = null;
+  let recorderErrorHandler: ((event: Event) => void) | null = null;
+  let rafId = 0;
+
+  try {
+    ctx.drawImage(renderedFrames[0], 0, 0, exportWidth, exportHeight);
+    await waitForAnimationFrame();
+    await waitForAnimationFrame();
+
+    const canvasStream = canvas.captureStream(30);
+    const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+
+    // Attach a silent audio stream so MediaRecorder generates an AAC audio track inside the MP4
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      try {
+        audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => undefined);
+        }
+        const dest = audioCtx.createMediaStreamDestination();
+        const silenceGain = audioCtx.createGain();
+        silenceGain.gain.value = 0;
+        const osc = audioCtx.createOscillator();
+        osc.connect(silenceGain);
+        silenceGain.connect(dest);
+        osc.start();
+        tracks.push(...dest.stream.getAudioTracks());
+      } catch {
+        // Proceed with video track only if AudioContext cannot start
+      }
+    }
+
+    stream = new MediaStream(tracks);
+    const videoTrack = stream.getVideoTracks()[0] as
+      | (MediaStreamTrack & { requestFrame?: () => void })
+      | undefined;
+    if (!videoTrack) {
+      throw new Error('Não foi possível iniciar a captura de vídeo MP4 neste navegador.');
+    }
+
+    recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 3_500_000, audioBitsPerSecond: 128_000 });
+    const chunks: Blob[] = [];
+    recorderErrorHandler = (event: Event) => {
+      const detail = (event as Event & { error?: DOMException }).error;
+      recorderError = new Error(detail?.message || 'Falha durante a gravação do MP4.');
+    };
+    recorder.addEventListener('error', recorderErrorHandler);
+    recorder.addEventListener('dataavailable', (event: Event) => {
+      const data = (event as BlobEvent).data;
+      if (data && data.size > 0) chunks.push(data);
+    });
+
+    onProgress?.('Gravando MP4 (H.264 + AAC)...');
+    recorder.start(250);
+    await waitForRecorderStart(recorder, 12000);
+
+    let activeIdx = 0;
+    const activeRecorder = recorder;
+    const renderLoop = () => {
+      if (recorderError || activeRecorder.state !== 'recording') return;
+      ctx.drawImage(renderedFrames[activeIdx], 0, 0, exportWidth, exportHeight);
+      videoTrack.requestFrame?.();
+      rafId = requestAnimationFrame(renderLoop);
+    };
+    rafId = requestAnimationFrame(renderLoop);
+
+    const waitMs = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+    for (let index = 0; index < renderedFrames.length; index++) {
+      activeIdx = index;
+      ctx.drawImage(renderedFrames[index], 0, 0, exportWidth, exportHeight);
+      videoTrack.requestFrame?.();
+      onProgress?.(`Gravando quadro ${index + 1} de ${renderedFrames.length} em MP4...`);
+      await waitMs(frameDurationsMs[index]);
+      if (recorderError) throw recorderError;
+    }
+
+    await waitMs(250);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (recorderError) throw recorderError;
+
+    const stopWaiter = createRecorderEventWaiter(
+      activeRecorder,
+      'stop',
+      15000,
+      'O navegador demorou para finalizar o arquivo MP4.'
+    );
+    activeRecorder.stop();
+    await stopWaiter.promise;
+    if (recorderError) throw recorderError;
+
+    const blob = new Blob(chunks, { type: 'video/mp4' });
+    if (blob.size < 1024) {
+      throw new Error('Arquivo MP4 gerado veio vazio. Tente novamente ou use WebM.');
+    }
+    return blob;
+  } finally {
+    if (rafId) cancelAnimationFrame(rafId);
+    if (recorder && recorderErrorHandler) {
+      recorder.removeEventListener('error', recorderErrorHandler);
+    }
+    stream?.getTracks().forEach((track) => track.stop());
+    if (audioCtx) {
+      await audioCtx.close().catch(() => undefined);
+    }
+    canvas.remove();
+  }
+}
+
+export async function exportSceneAsMp4(
+  scene: AnimationScene,
+  width: number,
+  height: number,
+  fps: number,
+  speedMultiplier = 1,
+  onProgress?: (message: string) => void
+): Promise<Blob> {
+  if (!scene.frames.length) throw new Error('Adicione pelo menos um quadro antes de exportar.');
+
+  const exportWidth = Math.max(2, Math.round(width) & ~1);
+  const exportHeight = Math.max(2, Math.round(height) & ~1);
+  const scaleX = exportWidth / Math.max(1, width);
+  const scaleY = exportHeight / Math.max(1, height);
+
+  const safeFps = Math.max(1, numeric(fps, 12));
+  const safeSpeed = Math.max(1, numeric(speedMultiplier, 1));
+  const baseFrameDurationMs = 1000 / safeFps;
+  const frameDurationsMs = scene.frames.map((frame) => {
+    const raw = baseFrameDurationMs * safeSpeed * Math.max(0.1, numeric(frame.durationMultiplier, 1));
+    return scene.frames.length === 1 ? Math.max(1200, raw) : Math.max(40, raw);
+  });
+
+  const renderedFrames = await preRenderSceneFrames(
+    scene,
+    exportWidth,
+    exportHeight,
+    scaleX,
+    scaleY,
+    onProgress
+  );
+
+  const targetBitrate = Math.max(2_000_000, Math.min(8_000_000, Math.round(exportWidth * exportHeight * 4.5)));
+  const videoConfig = await findSupportedH264Config(exportWidth, exportHeight, targetBitrate, Math.min(30, Math.max(10, safeFps)));
+  const aacConfig = await findSupportedAacConfig();
+  const mp4RecorderMime = getSupportedMp4RecorderMime();
+
+  // If browser lacks native AAC AudioEncoder (e.g. some desktop setups) but MediaRecorder supports MP4 H.264+AAC, prefer MediaRecorder to guarantee both tracks.
+  if ((!videoConfig || !aacConfig) && mp4RecorderMime) {
+    return await recordPreRenderedFramesAsMp4(
+      renderedFrames,
+      frameDurationsMs,
+      exportWidth,
+      exportHeight,
+      mp4RecorderMime,
+      onProgress
+    );
+  }
+
+  if (!videoConfig) {
+    throw new Error('Este navegador não possui codificador H.264/MP4 disponível. Use “Exportar Vídeo WebM” ou “GIF animado”.');
+  }
+
+  onProgress?.('Codificando MP4 (H.264 + AAC)...');
+  const waitMs = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({
+    target,
+    video: {
+      codec: 'avc',
+      width: exportWidth,
+      height: exportHeight,
+    },
+    ...(aacConfig
+      ? {
+          audio: {
+            codec: 'aac',
+            numberOfChannels: aacConfig.numberOfChannels,
+            sampleRate: aacConfig.sampleRate,
+          },
+        }
+      : {}),
+    fastStart: 'in-memory',
+  });
+
+  let codecError: Error | null = null;
+  const videoEncoder = new VideoEncoder({
+    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    error: (err) => {
+      codecError = err instanceof Error ? err : new Error('Erro ao codificar vídeo H.264.');
+    },
+  });
+
+  let audioEncoder: AudioEncoder | null = null;
+  if (aacConfig) {
+    audioEncoder = new AudioEncoder({
+      output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+      error: (err) => {
+        codecError = err instanceof Error ? err : new Error('Erro ao codificar áudio AAC.');
+      },
+    });
+  }
+
+  try {
+    videoEncoder.configure(videoConfig);
+    if (audioEncoder && aacConfig) {
+      audioEncoder.configure(aacConfig);
+    }
+
+    let elapsedUs = 0;
+    let lastKeyframeUs = 0;
+
+    for (let index = 0; index < renderedFrames.length; index++) {
+      const frameDurationUs = Math.max(40_000, Math.round(frameDurationsMs[index] * 1000));
+      // Subdivide long holds (e.g., 5x export speed) into <= 100ms H.264 frames for wide player compatibility
+      const subSteps = Math.max(1, Math.ceil(frameDurationUs / 100_000));
+      const baseStepUs = Math.floor(frameDurationUs / subSteps);
+
+      onProgress?.(`Codificando quadro ${index + 1} de ${renderedFrames.length} em MP4...`);
+
+      for (let step = 0; step < subSteps; step++) {
+        if (codecError) throw codecError;
+        while (videoEncoder.encodeQueueSize > 8) {
+          await waitMs(8);
+          if (codecError) throw codecError;
+        }
+        const stepDurationUs =
+          step === subSteps - 1
+            ? frameDurationUs - baseStepUs * (subSteps - 1)
+            : baseStepUs;
+
+        const isKeyFrame = elapsedUs === 0 || elapsedUs - lastKeyframeUs >= 2_000_000;
+        if (isKeyFrame) lastKeyframeUs = elapsedUs;
+
+        const videoFrame = new VideoFrame(renderedFrames[index], {
+          timestamp: elapsedUs,
+          duration: stepDurationUs,
+        });
+        try {
+          videoEncoder.encode(videoFrame, { keyFrame: isKeyFrame });
+        } finally {
+          videoFrame.close();
+        }
+        elapsedUs += stepDurationUs;
+      }
+    }
+
+    if (audioEncoder && aacConfig) {
+      onProgress?.('Adicionando faixa de áudio AAC ao MP4...');
+      const sampleRate = aacConfig.sampleRate;
+      const numberOfChannels = aacConfig.numberOfChannels;
+      const chunkSamples = 1024;
+      const totalSamples = Math.max(chunkSamples, Math.ceil((elapsedUs / 1_000_000) * sampleRate));
+      const silentBuffer = new Float32Array(chunkSamples * numberOfChannels);
+
+      for (let offset = 0; offset < totalSamples; offset += chunkSamples) {
+        if (codecError) throw codecError;
+        while (audioEncoder.encodeQueueSize > 16) {
+          await waitMs(5);
+          if (codecError) throw codecError;
+        }
+        const timestampUs = Math.round((offset / sampleRate) * 1_000_000);
+        const audioData = new AudioData({
+          format: 'f32-planar',
+          sampleRate,
+          numberOfFrames: chunkSamples,
+          numberOfChannels,
+          timestamp: timestampUs,
+          data: silentBuffer,
+        });
+        try {
+          audioEncoder.encode(audioData);
+        } finally {
+          audioData.close();
+        }
+      }
+    }
+
+    onProgress?.('Finalizando arquivo MP4...');
+    await videoEncoder.flush();
+    if (audioEncoder) await audioEncoder.flush();
+    if (codecError) throw codecError;
+
+    muxer.finalize();
+    const blob = new Blob([target.buffer], { type: 'video/mp4' });
+    if (blob.size < 512) {
+      throw new Error('Não foi possível gerar um arquivo MP4 válido.');
+    }
+    return blob;
+  } finally {
+    try {
+      if (videoEncoder.state !== 'closed') videoEncoder.close();
+    } catch {
+      // ignore close errors
+    }
+    try {
+      if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close();
+    } catch {
+      // ignore close errors
+    }
   }
 }
 
