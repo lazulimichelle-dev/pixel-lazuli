@@ -290,6 +290,9 @@ interface PreservationAndExportModalProps {
   onExportWebm: () => void;
   canVideo: boolean;
   exportingLabel: string | null;
+  webmDownloadUrl: string | null;
+  webmFilename: string | null;
+  webmExportError: string | null;
   exportSpeed: number;
   onExportSpeedChange: (speed: number) => void;
   onImportImageFile: (file: File) => void;
@@ -308,6 +311,9 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
   onExportWebm,
   canVideo,
   exportingLabel,
+  webmDownloadUrl,
+  webmFilename,
+  webmExportError,
   exportSpeed,
   onExportSpeedChange,
   onImportImageFile,
@@ -437,6 +443,20 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
             <p className="text-xs text-blue-600 dark:text-blue-400 font-medium">
               {exportingLabel}
             </p>
+          )}
+          {webmExportError && (
+            <p role="alert" className="rounded-lg border border-rose-400/30 bg-rose-50 dark:bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+              {webmExportError}
+            </p>
+          )}
+          {webmDownloadUrl && webmFilename && (
+            <a
+              href={webmDownloadUrl}
+              download={webmFilename}
+              className="min-h-[48px] w-full px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white flex items-center justify-center gap-2"
+            >
+              <span>Baixar vídeo WebM</span>
+            </a>
           )}
           <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 px-3 py-2.5">
             <span className="min-w-0">

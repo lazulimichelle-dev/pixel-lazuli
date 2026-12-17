@@ -248,9 +248,8 @@ export async function exportSceneAsWebM(
   width: number,
   height: number,
   fps: number,
-  filename: string,
   speedMultiplier = 1
-): Promise<void> {
+): Promise<Blob> {
   if (!canExportVideo()) {
     throw new Error('Gravação de vídeo WebM não suportada neste navegador.');
   }
@@ -440,7 +439,7 @@ export async function exportSceneAsWebM(
       throw new Error('O navegador não conseguiu gravar os quadros. Tente novamente após reabrir o editor.');
     }
 
-    triggerBlobDownload(blob, sanitizeFilename(filename) + '.webm');
+    return blob;
   } finally {
     if (recorder) {
       if (recorderErrorHandler) recorder.removeEventListener('error', recorderErrorHandler);
