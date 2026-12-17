@@ -765,8 +765,19 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const handleExportWebm = async () => {
     try {
       setWebmExportError(null);
-      setExportingLabel('Gravando vídeo WebM...');
-      const blob = await exportSceneAsWebM(activeScene, draft.width, draft.height, draft.fps, exportSpeed);
+      setWebmDownload((previous) => {
+        if (previous?.url) URL.revokeObjectURL(previous.url);
+        return null;
+      });
+      setExportingLabel('Preparando vídeo WebM...');
+      const blob = await exportSceneAsWebM(
+        activeScene,
+        draft.width,
+        draft.height,
+        draft.fps,
+        exportSpeed,
+        setExportingLabel
+      );
       const filename = `${sanitizeFilename(draft.title)}.webm`;
       const url = URL.createObjectURL(blob);
       setWebmDownload((previous) => {
