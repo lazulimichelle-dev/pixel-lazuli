@@ -217,6 +217,47 @@ function createRecorderEventWaiter(
   return { promise, cancel: (error) => cancelWait(error) };
 }
 
+async function waitForRecorderStart(recorder: MediaRecorder, timeoutMs: number): Promise<void> {
+  if (recorder.state === 'recording') return;
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let timeoutId: number | undefined;
+    let pollId: number | undefined;
+
+    const cleanup = () => {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+      if (pollId !== undefined) window.clearInterval(pollId);
+      recorder.removeEventListener('start', onStart);
+      recorder.removeEventListener('error', onError);
+    };
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve();
+    };
+    const onStart = () => finish();
+    const onError = (event: Event) => {
+      const detail = (event as Event & { error?: DOMException }).error;
+      finish(new Error(detail?.message || 'O navegador interrompeu a inicialização da gravação.'));
+    };
+    const checkState = () => {
+      if (recorder.state === 'recording') finish();
+    };
+
+    recorder.addEventListener('start', onStart);
+    recorder.addEventListener('error', onError);
+    pollId = window.setInterval(checkState, 50);
+    timeoutId = window.setTimeout(
+      () => finish(new Error('O Android não confirmou o início da gravação. Feche outras abas e tente novamente.')),
+      timeoutMs
+    );
+    checkState();
+  });
+}
+
 async function withTimeout<T>(
   operation: Promise<T>,
   timeoutMs: number,
@@ -248,12 +289,14 @@ export async function exportSceneAsWebM(
   width: number,
   height: number,
   fps: number,
-  speedMultiplier = 1
+  speedMultiplier = 1,
+  onProgress?: (message: string) => void
 ): Promise<Blob> {
   if (!canExportVideo()) {
     throw new Error('Gravação de vídeo WebM não suportada neste navegador.');
   }
   if (!scene.frames.length) throw new Error('Adicione pelo menos um quadro antes de exportar.');
+  onProgress?.('Preparando os quadros da animação...');
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -369,25 +412,24 @@ export async function exportSceneAsWebM(
       if (data && data.size > 0) chunks.push(data);
     });
 
-    const startWaiter = createRecorderEventWaiter(
-      activeRecorder, 'start', 10000,
-      'O navegador não iniciou a gravação dentro do tempo esperado. Feche outras abas e tente novamente.'
-    );
-
+    onProgress?.('Iniciando o gravador de vídeo...');
     try {
       // Ask the browser to flush data periodically instead of buffering the
       // entire recording until the final stop event.
       activeRecorder.start(1000);
     } catch (error) {
-      startWaiter.cancel(error instanceof Error ? error : new Error('Não foi possível iniciar a gravação.'));
-      await startWaiter.promise.catch(() => undefined);
-      throw error;
+      const detail = error instanceof Error ? error.message : 'Erro desconhecido';
+      throw new Error('O Android recusou o início da gravação: ' + detail);
     }
 
-    await startWaiter.promise;
+    // Some Android WebViews change recorder.state to "recording" without
+    // reliably dispatching the "start" event. Observe both signals so the
+    // export does not fail just because that event is missing.
+    await waitForRecorderStart(activeRecorder, 12000);
 
     for (let index = 0; index < scene.frames.length; index += 1) {
       const frame = scene.frames[index];
+      onProgress?.(`Gravando quadro ${index + 1} de ${scene.frames.length}...`);
 
       // The first frame was already painted before MediaRecorder started.
       if (index > 0) await drawFrame(frame);
@@ -409,6 +451,7 @@ export async function exportSceneAsWebM(
       if (recorderError) throw recorderError;
     }
 
+    onProgress?.('Finalizando e preparando o arquivo...');
     // Allow the encoder to flush the last frame before waiting for the stop event.
     await wait(250);
     if (recorderError) throw recorderError;

@@ -334,6 +334,47 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
       >
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
 
+        {(exportingLabel?.includes('WebM') || webmDownloadUrl || webmExportError) && (
+          <div className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-center justify-center p-5" role="dialog" aria-modal="true" aria-live="polite">
+            <div className="w-full max-w-sm rounded-2xl border border-blue-400/30 bg-white dark:bg-[#111930] p-5 shadow-2xl space-y-4">
+              {exportingLabel?.includes('WebM') ? (
+                <>
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 shrink-0 rounded-full border-4 border-blue-200 border-t-blue-600 animate-spin" />
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900 dark:text-white">Preparando seu vídeo</h3>
+                      <p className="text-sm text-blue-600 dark:text-blue-300">{exportingLabel}</p>
+                    </div>
+                  </div>
+                  <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">Mantenha esta tela aberta enquanto os quadros são processados.</p>
+                </>
+              ) : webmDownloadUrl && webmFilename ? (
+                <>
+                  <div className="text-center space-y-1">
+                    <div className="text-3xl" aria-hidden="true">🎉</div>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">Seu vídeo está pronto!</h3>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">Toque no botão abaixo para salvar no dispositivo.</p>
+                  </div>
+                  <a href={webmDownloadUrl} download={webmFilename} className="min-h-[58px] w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-base font-bold text-white flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/20">
+                    <span aria-hidden="true">⬇</span>
+                    Baixar vídeo WebM
+                  </a>
+                  <button type="button" onClick={onClose} className="w-full min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200">Fechar</button>
+                </>
+              ) : (
+                <>
+                  <div className="text-center space-y-2">
+                    <div className="text-3xl" aria-hidden="true">⚠️</div>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">Não foi possível gerar o vídeo</h3>
+                    <p role="alert" className="text-sm leading-relaxed text-rose-600 dark:text-rose-300">{webmExportError}</p>
+                  </div>
+                  <button type="button" onClick={onClose} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-sm font-bold text-white">Entendi</button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center justify-between">
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             Importar, Exportar e Preservação
