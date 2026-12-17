@@ -188,7 +188,12 @@ export default function App() {
       const now = Date.now();
       const firstFrameUrl = createBlankDataUrl(opts.width, opts.height);
       const thumb = await generateThumbnailDataUrl(
-        opts.initialImageUrl || firstFrameUrl,
+        {
+          id: 'thumbnail',
+          name: 'Thumbnail',
+          durationMultiplier: 1,
+          imageDataUrl: opts.initialImageUrl || firstFrameUrl,
+        },
         opts.width,
         opts.height,
         '#F8FAFC'
