@@ -130,6 +130,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const [savingState, setSavingState] = useState<'saved' | 'saving'>('saved');
   const [exportingLabel, setExportingLabel] = useState<string | null>(null);
+  const [exportSpeed, setExportSpeed] = useState(5);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
 
   const canvasHandleRef = useRef<DrawingCanvasHandle>(null);
@@ -742,7 +743,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const handleExportGif = async () => {
     try {
       setExportingLabel('Gerando GIF animado...');
-      await exportSceneAsGif(activeScene, draft.width, draft.height, draft.fps, draft.title);
+      await exportSceneAsGif(activeScene, draft.width, draft.height, draft.fps, draft.title, exportSpeed);
       showToast('Animação GIF exportada');
     } catch {
       showToast('Erro ao gerar GIF');
@@ -754,7 +755,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const handleExportWebm = async () => {
     try {
       setExportingLabel('Gravando vídeo WebM...');
-      await exportSceneAsWebM(activeScene, draft.width, draft.height, draft.fps, draft.title);
+      await exportSceneAsWebM(activeScene, draft.width, draft.height, draft.fps, draft.title, exportSpeed);
       showToast('Vídeo WebM exportado');
     } catch {
       showToast('Não foi possível exportar WebM neste navegador');
@@ -1567,6 +1568,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         onExportWebm={handleExportWebm}
         canVideo={canExportVideo()}
         exportingLabel={exportingLabel}
+        exportSpeed={exportSpeed}
+        onExportSpeedChange={setExportSpeed}
         onImportImageFile={handleImportFile}
         availableCharacters={availableCharacters}
         onStampCharacter={handleStampCharacter}

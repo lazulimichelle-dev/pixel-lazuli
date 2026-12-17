@@ -290,6 +290,8 @@ interface PreservationAndExportModalProps {
   onExportWebm: () => void;
   canVideo: boolean;
   exportingLabel: string | null;
+  exportSpeed: number;
+  onExportSpeedChange: (speed: number) => void;
   onImportImageFile: (file: File) => void;
   availableCharacters: StudioProject[];
   onStampCharacter: (imageDataUrl: string) => void;
@@ -306,6 +308,8 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
   onExportWebm,
   canVideo,
   exportingLabel,
+  exportSpeed,
+  onExportSpeedChange,
   onImportImageFile,
   availableCharacters,
   onStampCharacter,
@@ -434,6 +438,22 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
               {exportingLabel}
             </p>
           )}
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">Velocidade da exportação</span>
+              <span className="block text-[11px] text-slate-500 dark:text-slate-400">Deixe mais tempo para cada quadro aparecer.</span>
+            </span>
+            <select
+              aria-label="Velocidade da exportação"
+              value={exportSpeed}
+              onChange={(event) => onExportSpeedChange(Number(event.target.value))}
+              className="min-h-[40px] rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2 text-xs font-semibold text-slate-800 dark:text-slate-100"
+            >
+              <option value={1}>Normal</option>
+              <option value={2}>Lenta (2×)</option>
+              <option value={5}>Bem lenta (5×)</option>
+            </select>
+          </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
