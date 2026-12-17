@@ -181,13 +181,14 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       const runSave = async () => {
         const firstScene = nextDraft.scenes[0];
         const firstFrame = firstScene?.frames[0];
-        const coverFrame = firstFrame?.elements?.find((element) => element.visible)?.imageDataUrl || firstFrame?.imageDataUrl || '';
-        const thumb = await generateThumbnailDataUrl(
-          coverFrame,
-          nextDraft.width,
-          nextDraft.height,
-          firstScene?.backgroundColor || '#F8FAFC'
-        );
+        const thumb = firstFrame
+          ? await generateThumbnailDataUrl(
+              firstFrame,
+              nextDraft.width,
+              nextDraft.height,
+              firstScene?.backgroundColor || '#F8FAFC'
+            )
+          : '';
         const withThumb: StudioProject = { ...nextDraft, thumbnailDataUrl: thumb };
         await onSaveProject(withThumb);
         setSavingState('saved');
@@ -1460,13 +1461,41 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                           : activeScene.backgroundColor,
                     }}
                   >
-                    {frm.imageDataUrl && (
-                      <img
-                        src={frm.imageDataUrl}
-                        alt={frm.name}
-                        className="w-full h-full object-contain"
-                      />
-                    )}
+                    <div
+                      className="absolute inset-0 flex items-center justify-center overflow-hidden"
+                      aria-label={`Prévia de ${frm.name}`}
+                    >
+                      <div
+                        className="relative max-w-full max-h-full"
+                        style={{ aspectRatio: `${draft.width} / ${draft.height}`, width: '100%', height: '100%' }}
+                      >
+                        {frm.imageDataUrl && (
+                          <img
+                            src={frm.imageDataUrl}
+                            alt=""
+                            className="absolute inset-0 w-full h-full object-fill"
+                          />
+                        )}
+                        {(frm.elements || []).filter((element) => element.visible && element.imageDataUrl).map((element) => (
+                          <img
+                            key={element.id}
+                            src={element.imageDataUrl}
+                            alt=""
+                            draggable={false}
+                            className="absolute pointer-events-none"
+                            style={{
+                              left: `${(element.x / draft.width) * 100}%`,
+                              top: `${(element.y / draft.height) * 100}%`,
+                              width: `${(element.width / draft.width) * 100}%`,
+                              height: `${(element.height / draft.height) * 100}%`,
+                              opacity: element.opacity ?? 1,
+                              transform: `rotate(${element.rotation || 0}deg)`,
+                              transformOrigin: `${(element.pivotX ?? 0.5) * 100}% ${(element.pivotY ?? 0.5) * 100}%`,
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </div>
                     <span className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono-nums text-slate-200">
                       {idx + 1}
                     </span>
