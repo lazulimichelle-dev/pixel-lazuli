@@ -130,7 +130,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const [savingState, setSavingState] = useState<'saved' | 'saving'>('saved');
   const [exportingLabel, setExportingLabel] = useState<string | null>(null);
-  const [exportSpeed, setExportSpeed] = useState(2);
+  const [exportSpeed, setExportSpeed] = useState(5);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
 
   const canvasHandleRef = useRef<DrawingCanvasHandle>(null);
