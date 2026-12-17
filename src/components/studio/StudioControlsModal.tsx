@@ -293,6 +293,7 @@ interface PreservationAndExportModalProps {
   webmDownloadUrl: string | null;
   webmFilename: string | null;
   webmExportError: string | null;
+  onDismissWebmStatus: () => void;
   exportSpeed: number;
   onExportSpeedChange: (speed: number) => void;
   onImportImageFile: (file: File) => void;
@@ -314,6 +315,7 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
   webmDownloadUrl,
   webmFilename,
   webmExportError,
+  onDismissWebmStatus,
   exportSpeed,
   onExportSpeedChange,
   onImportImageFile,
@@ -351,24 +353,31 @@ export const StudioActionsSheet: React.FC<PreservationAndExportModalProps> = ({
               ) : webmDownloadUrl && webmFilename ? (
                 <>
                   <div className="text-center space-y-1">
-                    <div className="text-3xl" aria-hidden="true">🎉</div>
                     <h3 className="text-lg font-bold text-slate-900 dark:text-white">Seu vídeo está pronto!</h3>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">Toque no botão abaixo para salvar no dispositivo.</p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">Confira a prévia abaixo e toque para salvar no dispositivo.</p>
                   </div>
-                  <a href={webmDownloadUrl} download={webmFilename} className="min-h-[58px] w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-base font-bold text-white flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/20">
+                  <video
+                    src={webmDownloadUrl}
+                    controls
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    className="w-full max-h-48 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-950 object-contain"
+                  />
+                  <a href={webmDownloadUrl} download={webmFilename} className="min-h-[54px] w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 text-base font-bold text-white flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/20">
                     <span aria-hidden="true">⬇</span>
-                    Baixar vídeo WebM
+                    Baixar vídeo
                   </a>
-                  <button type="button" onClick={onClose} className="w-full min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200">Fechar</button>
+                  <button type="button" onClick={() => { onDismissWebmStatus(); onClose(); }} className="w-full min-h-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200">Fechar</button>
                 </>
               ) : (
                 <>
                   <div className="text-center space-y-2">
-                    <div className="text-3xl" aria-hidden="true">⚠️</div>
                     <h3 className="text-lg font-bold text-slate-900 dark:text-white">Não foi possível gerar o vídeo</h3>
                     <p role="alert" className="text-sm leading-relaxed text-rose-600 dark:text-rose-300">{webmExportError}</p>
                   </div>
-                  <button type="button" onClick={onClose} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-sm font-bold text-white">Entendi</button>
+                  <button type="button" onClick={onDismissWebmStatus} className="w-full min-h-[48px] rounded-xl bg-blue-600 text-sm font-bold text-white">Entendi</button>
                 </>
               )}
             </div>

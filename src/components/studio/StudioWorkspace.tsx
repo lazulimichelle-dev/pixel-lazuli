@@ -737,9 +737,21 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     showToast('Camada removida. As partes filhas foram liberadas.');
   };
 
+  const getExportSceneSnapshot = useCallback((): AnimationScene => {
+    const liveDataUrl = canvasHandleRef.current?.getImageDataUrl();
+    if (!liveDataUrl) return activeScene;
+    return {
+      ...activeScene,
+      frames: activeScene.frames.map((frame) =>
+        frame.id === activeFrame.id ? { ...frame, imageDataUrl: liveDataUrl } : frame
+      ),
+    };
+  }, [activeScene, activeFrame.id]);
+
   const handleExportPng = async (includeBg: boolean) => {
+    const liveDataUrl = canvasHandleRef.current?.getImageDataUrl() || activeFrame.imageDataUrl;
     await exportFrameAsPng(
-      activeFrame.imageDataUrl,
+      liveDataUrl,
       draft.width,
       draft.height,
       activeScene.backgroundColor,
@@ -753,7 +765,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const handleExportGif = async () => {
     try {
       setExportingLabel('Gerando GIF animado...');
-      await exportSceneAsGif(activeScene, draft.width, draft.height, draft.fps, draft.title, exportSpeed);
+      const exportScene = getExportSceneSnapshot();
+      await exportSceneAsGif(exportScene, draft.width, draft.height, draft.fps, draft.title, exportSpeed);
       showToast('Animação GIF exportada');
     } catch {
       showToast('Erro ao gerar GIF');
@@ -770,21 +783,23 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         return null;
       });
       setExportingLabel('Preparando vídeo WebM...');
+      const exportScene = getExportSceneSnapshot();
       const blob = await exportSceneAsWebM(
-        activeScene,
+        exportScene,
         draft.width,
         draft.height,
         draft.fps,
         exportSpeed,
         setExportingLabel
       );
-      const filename = `${sanitizeFilename(draft.title)}.webm`;
+      const ext = blob.type.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
+      const filename = `${sanitizeFilename(draft.title)}.${ext}`;
       const url = URL.createObjectURL(blob);
       setWebmDownload((previous) => {
         if (previous?.url) URL.revokeObjectURL(previous.url);
         return { url, filename };
       });
-      showToast('Vídeo pronto. Toque em “Baixar vídeo WebM”.');
+      showToast('Vídeo pronto! Confira a prévia e toque em “Baixar vídeo”.');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Falha desconhecida ao gerar o vídeo.';
       setWebmExportError(message);
@@ -1629,6 +1644,13 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         webmDownloadUrl={webmDownload?.url || null}
         webmFilename={webmDownload?.filename || null}
         webmExportError={webmExportError}
+        onDismissWebmStatus={() => {
+          setWebmExportError(null);
+          setWebmDownload((previous) => {
+            if (previous?.url) URL.revokeObjectURL(previous.url);
+            return null;
+          });
+        }}
         exportSpeed={exportSpeed}
         onExportSpeedChange={setExportSpeed}
         onImportImageFile={handleImportFile}

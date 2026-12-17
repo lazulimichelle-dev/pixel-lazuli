@@ -9,6 +9,7 @@ export interface DrawingCanvasHandle {
   importImageUrl: (url: string) => Promise<void>;
   resetView: () => void;
   zoomBy: (factor: number) => void;
+  getImageDataUrl: () => string;
 }
 
 interface DrawingCanvasProps {
@@ -294,8 +295,12 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             return next;
           });
         },
+        getImageDataUrl: () => {
+          const canvas = canvasRef.current;
+          return canvas ? canvas.toDataURL('image/png') : frameImageDataUrl;
+        },
       }),
-      [width, height, commitCurrentCanvas, emitHistoryFlags, pushHistory, fitCanvasToContainer, onZoomChange]
+      [width, height, frameImageDataUrl, commitCurrentCanvas, emitHistoryFlags, pushHistory, fitCanvasToContainer, onZoomChange]
     );
 
     const clientToCanvasPoint = (clientX: number, clientY: number, pressure: number): Point => {

@@ -14,7 +14,19 @@ export function createBlankDataUrl(width: number, height: number): string {
 export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve(img);
+    if (/^https?:/i.test(src) && typeof window !== 'undefined' && !src.startsWith(window.location.origin)) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = async () => {
+      if (typeof img.decode === 'function') {
+        try {
+          await img.decode();
+        } catch {
+          // Some browsers throw on decode() for SVG data URLs even when ready to draw.
+        }
+      }
+      resolve(img);
+    };
     img.onerror = (err) => reject(err);
     img.src = src;
   });

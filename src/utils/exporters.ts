@@ -22,23 +22,35 @@ async function drawSceneElement(
   const image = await loadImage(element.imageDataUrl);
   const x = numeric(element.x, 0);
   const y = numeric(element.y, 0);
-  const width = Math.max(1, numeric(element.width, image.naturalWidth || image.width));
-  const height = Math.max(1, numeric(element.height, image.naturalHeight || image.height));
+  const boxWidth = Math.max(1, numeric(element.width, image.naturalWidth || image.width || 100));
+  const boxHeight = Math.max(1, numeric(element.height, image.naturalHeight || image.height || 100));
   const rotation = numeric(element.rotation, 0);
   const opacity = Math.max(0, Math.min(1, numeric(element.opacity, 1)));
   const pivotX = numeric(element.pivotX, 0.5);
   const pivotY = numeric(element.pivotY, 0.5);
 
+  const scaledW = boxWidth * scaleX;
+  const scaledH = boxHeight * scaleY;
+
+  // Match CSS `object-fit: contain` inside the element's bounding box
+  const natW = image.naturalWidth || image.width || scaledW;
+  const natH = image.naturalHeight || image.height || scaledH;
+  const containScale = natW > 0 && natH > 0 ? Math.min(scaledW / natW, scaledH / natH) : 1;
+  const drawW = natW > 0 && natH > 0 ? natW * containScale : scaledW;
+  const drawH = natW > 0 && natH > 0 ? natH * containScale : scaledH;
+  const containOffsetX = (scaledW - drawW) / 2;
+  const containOffsetY = (scaledH - drawH) / 2;
+
   ctx.save();
   ctx.globalAlpha = opacity;
-  ctx.translate((x + pivotX * width) * scaleX, (y + pivotY * height) * scaleY);
+  ctx.translate((x + pivotX * boxWidth) * scaleX, (y + pivotY * boxHeight) * scaleY);
   ctx.rotate((rotation * Math.PI) / 180);
   ctx.drawImage(
     image,
-    -pivotX * width * scaleX,
-    -pivotY * height * scaleY,
-    width * scaleX,
-    height * scaleY
+    -pivotX * scaledW + containOffsetX,
+    -pivotY * scaledH + containOffsetY,
+    drawW,
+    drawH
   );
   ctx.restore();
 }
@@ -51,6 +63,21 @@ async function drawFrameComposition(
   scaleX = 1,
   scaleY = 1
 ): Promise<void> {
+  if (frame.layers?.length) {
+    for (const layer of frame.layers) {
+      if (!layer.visible || !layer.imageDataUrl) continue;
+      try {
+        const layerImg = await loadImage(layer.imageDataUrl);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, numeric(layer.opacity, 1)));
+        ctx.drawImage(layerImg, 0, 0, width, height);
+        ctx.restore();
+      } catch {
+        // Ignore broken optional layer without blocking remaining artwork.
+      }
+    }
+  }
+
   if (frame.imageDataUrl) {
     try {
       const base = await loadImage(frame.imageDataUrl);
@@ -112,8 +139,12 @@ export async function exportFrameAsPng(
   }
 
   if (frameImageDataUrl) {
-    const img = await loadImage(frameImageDataUrl);
-    ctx.drawImage(img, 0, 0, width, height);
+    try {
+      const img = await loadImage(frameImageDataUrl);
+      ctx.drawImage(img, 0, 0, width, height);
+    } catch {
+      // Continue drawing elements even if base frame image is empty.
+    }
   }
 
   for (const element of elements) {
@@ -249,9 +280,9 @@ async function waitForRecorderStart(recorder: MediaRecorder, timeoutMs: number):
 
     recorder.addEventListener('start', onStart);
     recorder.addEventListener('error', onError);
-    pollId = window.setInterval(checkState, 50);
+    pollId = window.setInterval(checkState, 40);
     timeoutId = window.setTimeout(
-      () => finish(new Error('O Android não confirmou o início da gravação. Feche outras abas e tente novamente.')),
+      () => finish(new Error('O navegador não confirmou o início da gravação. Feche outras abas e tente novamente.')),
       timeoutMs
     );
     checkState();
@@ -276,12 +307,53 @@ async function withTimeout<T>(
   }
 }
 
-async function waitForCanvasPaint(): Promise<void> {
-  await withTimeout(
-    new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
-    2500,
+async function waitForAnimationFrame(): Promise<number> {
+  return await withTimeout(
+    new Promise<number>((resolve) => requestAnimationFrame((ts) => resolve(ts))),
+    3000,
     'O navegador demorou para preparar um quadro da animação.'
   );
+}
+
+/**
+ * Pre-renders every frame (background + drawing + independent scene elements)
+ * into complete offscreen canvases before starting MediaRecorder.
+ * This ensures SVG characters and raster strokes are fully decoded and prevents
+ * blank frames caused by asynchronous image loading during live capture.
+ */
+async function preRenderSceneFrames(
+  scene: AnimationScene,
+  targetWidth: number,
+  targetHeight: number,
+  scaleX: number,
+  scaleY: number,
+  onProgress?: (message: string) => void
+): Promise<HTMLCanvasElement[]> {
+  const bg = scene.backgroundColor === 'transparent' ? '#FFFFFF' : scene.backgroundColor;
+  const rendered: HTMLCanvasElement[] = [];
+
+  for (let i = 0; i < scene.frames.length; i++) {
+    onProgress?.(`Preparando quadro ${i + 1} de ${scene.frames.length}...`);
+    const frameCanvas = document.createElement('canvas');
+    frameCanvas.width = targetWidth;
+    frameCanvas.height = targetHeight;
+    const fCtx = frameCanvas.getContext('2d', { alpha: false });
+    if (!fCtx) throw new Error('Canvas 2D indisponível');
+
+    fCtx.imageSmoothingEnabled = true;
+    fCtx.imageSmoothingQuality = 'high';
+    fCtx.fillStyle = bg;
+    fCtx.fillRect(0, 0, targetWidth, targetHeight);
+
+    await withTimeout(
+      drawFrameComposition(fCtx, scene.frames[i], targetWidth, targetHeight, scaleX, scaleY),
+      20000,
+      'Uma imagem ou personagem demorou demais para ser preparado.'
+    );
+    rendered.push(frameCanvas);
+  }
+
+  return rendered;
 }
 
 export async function exportSceneAsWebM(
@@ -296,84 +368,76 @@ export async function exportSceneAsWebM(
     throw new Error('Gravação de vídeo WebM não suportada neste navegador.');
   }
   if (!scene.frames.length) throw new Error('Adicione pelo menos um quadro antes de exportar.');
-  onProgress?.('Preparando os quadros da animação...');
 
+  // Video encoders (VP8/VP9/H264) require even dimensions
+  const exportWidth = Math.max(2, Math.round(width) & ~1);
+  const exportHeight = Math.max(2, Math.round(height) & ~1);
+  const scaleX = exportWidth / Math.max(1, width);
+  const scaleY = exportHeight / Math.max(1, height);
+
+  const renderedFrames = await preRenderSceneFrames(
+    scene,
+    exportWidth,
+    exportHeight,
+    scaleX,
+    scaleY,
+    onProgress
+  );
+
+  // Mount the recording canvas inside the visible DOM render tree (with tiny 2px
+  // footprint and 0.01 opacity) so Chromium/Android compositors never optimize away
+  // or drop offscreen canvas frames during captureStream().
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D indisponível');
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  canvas.width = exportWidth;
+  canvas.height = exportHeight;
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.style.position = 'fixed';
+  canvas.style.left = '0';
+  canvas.style.top = '0';
+  canvas.style.width = '2px';
+  canvas.style.height = '2px';
+  canvas.style.opacity = '0.01';
+  canvas.style.pointerEvents = 'none';
+  canvas.style.zIndex = '-1';
+  document.body.appendChild(canvas);
 
-  const bg = scene.backgroundColor === 'transparent' ? '#FFFFFF' : scene.backgroundColor;
-  const safeSpeed = Math.max(1, numeric(speedMultiplier, 1));
-  const baseFrameDuration = 1000 / Math.max(1, numeric(fps, 24));
-  const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-
-  const drawFrame = async (frame: AnimationFrame) => {
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, width, height);
-    await withTimeout(
-      drawFrameComposition(ctx, frame, width, height),
-      20000,
-      'Uma imagem demorou demais para ser preparada. Verifique os elementos desta animação e tente novamente.'
-    );
-    await waitForCanvasPaint();
-  };
-
-  // Prepare the first complete frame before starting MediaRecorder. This avoids
-  // exporting an initial blank frame on browsers that capture automatically.
-  await drawFrame(scene.frames[0]);
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) {
+    canvas.remove();
+    throw new Error('Canvas 2D indisponível');
+  }
 
   let stream: MediaStream | null = null;
-  let videoTrack: (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
-  let manualCapture = false;
-
-  // Prefer explicit frame requests when the browser supports them. Otherwise,
-  // fall back to a regular 30 FPS canvas stream for Android/browser compatibility.
-  try {
-    const manualStream = canvas.captureStream(0);
-    const manualTrack = manualStream.getVideoTracks()[0] as
-      | (MediaStreamTrack & { requestFrame?: () => void })
-      | undefined;
-
-    if (typeof manualTrack?.requestFrame === 'function') {
-      stream = manualStream;
-      videoTrack = manualTrack;
-      manualCapture = true;
-    } else {
-      manualStream.getTracks().forEach((track) => track.stop());
-    }
-  } catch {
-    // Use the automatic capture fallback below.
-  }
-
-  if (!stream) {
-    try {
-      stream = canvas.captureStream(30);
-      videoTrack = stream.getVideoTracks()[0] as
-        | (MediaStreamTrack & { requestFrame?: () => void })
-        | undefined;
-    } catch {
-      throw new Error('Este navegador não conseguiu preparar a captura do canvas.');
-    }
-  }
-
-  if (!videoTrack) {
-    stream.getTracks().forEach((track) => track.stop());
-    throw new Error('Não foi possível iniciar a captura de vídeo neste navegador.');
-  }
-
   let recorder: MediaRecorder | null = null;
   let recorderError: Error | null = null;
   let recorderErrorHandler: ((event: Event) => void) | null = null;
+  let rafId = 0;
 
   try {
+    // Paint frame 0 before creating stream and wait for compositor frames
+    ctx.drawImage(renderedFrames[0], 0, 0);
+    await waitForAnimationFrame();
+    await waitForAnimationFrame();
+
+    try {
+      stream = canvas.captureStream(30);
+    } catch {
+      throw new Error('Este navegador não conseguiu preparar a captura do canvas.');
+    }
+
+    const videoTrack = stream.getVideoTracks()[0] as
+      | (MediaStreamTrack & { requestFrame?: () => void })
+      | undefined;
+
+    if (!videoTrack) {
+      throw new Error('Não foi possível iniciar a captura de vídeo neste navegador.');
+    }
+
     const mimeCandidates = [
       'video/webm;codecs=vp8',
       'video/webm;codecs=vp9',
       'video/webm',
+      'video/mp4',
     ];
     const mimeType = mimeCandidates.find((candidate) => {
       try {
@@ -384,18 +448,20 @@ export async function exportSceneAsWebM(
       }
     });
 
-    // Some browsers report codec support but reject the explicit option at
-    // construction time. Retry with the browser's default recorder.
     try {
       recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
+        ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 2_500_000 })
         : new MediaRecorder(stream);
-    } catch (firstError) {
+    } catch {
       try {
-        recorder = new MediaRecorder(stream);
-      } catch {
-        const detail = firstError instanceof Error ? ' ' + firstError.message : '';
-        throw new Error('Não foi possível criar um gravador WebM compatível.' + detail);
+        recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      } catch (firstError) {
+        try {
+          recorder = new MediaRecorder(stream);
+        } catch {
+          const detail = firstError instanceof Error ? ' ' + firstError.message : '';
+          throw new Error('Não foi possível criar um gravador de vídeo compatível.' + detail);
+        }
       }
     }
 
@@ -412,52 +478,62 @@ export async function exportSceneAsWebM(
       if (data && data.size > 0) chunks.push(data);
     });
 
+    const safeSpeed = Math.max(1, numeric(speedMultiplier, 1));
+    const baseFrameDuration = 1000 / Math.max(1, numeric(fps, 12));
+    const frameDurations = scene.frames.map((frame) => {
+      const raw = baseFrameDuration * safeSpeed * Math.max(0.1, numeric(frame.durationMultiplier, 1));
+      return scene.frames.length === 1 ? Math.max(1200, raw) : Math.max(60, raw);
+    });
+
     onProgress?.('Iniciando o gravador de vídeo...');
     try {
-      // Ask the browser to flush data periodically instead of buffering the
-      // entire recording until the final stop event.
-      activeRecorder.start(1000);
+      activeRecorder.start(250);
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Erro desconhecido';
-      throw new Error('O Android recusou o início da gravação: ' + detail);
+      throw new Error('O navegador recusou o início da gravação: ' + detail);
     }
 
-    // Some Android WebViews change recorder.state to "recording" without
-    // reliably dispatching the "start" event. Observe both signals so the
-    // export does not fail just because that event is missing.
     await waitForRecorderStart(activeRecorder, 12000);
 
-    for (let index = 0; index < scene.frames.length; index += 1) {
-      const frame = scene.frames[index];
-      onProgress?.(`Gravando quadro ${index + 1} de ${scene.frames.length}...`);
+    // Continuously paint the active pre-rendered frame via requestAnimationFrame
+    // so captureStream(30) always feeds live non-blank pixels into MediaRecorder.
+    let activeIdx = 0;
+    const renderLoop = () => {
+      if (recorderError || activeRecorder.state !== 'recording') return;
+      ctx.drawImage(renderedFrames[activeIdx], 0, 0);
+      // Slight sub-pixel alpha touch or explicit requestFrame ensures Chromium marks canvas dirty
+      videoTrack.requestFrame?.();
+      rafId = requestAnimationFrame(renderLoop);
+    };
+    rafId = requestAnimationFrame(renderLoop);
 
-      // The first frame was already painted before MediaRecorder started.
-      if (index > 0) await drawFrame(frame);
-      else await waitForCanvasPaint();
+    const waitMs = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
+    for (let index = 0; index < renderedFrames.length; index++) {
+      activeIdx = index;
+      ctx.drawImage(renderedFrames[index], 0, 0);
+      videoTrack.requestFrame?.();
+      onProgress?.(`Gravando quadro ${index + 1} de ${renderedFrames.length}...`);
+
+      await waitMs(frameDurations[index]);
       if (recorderError) throw recorderError;
       if (videoTrack.readyState !== 'live') {
         throw new Error('A captura de vídeo foi interrompida pelo navegador.');
       }
-
-      if (manualCapture) videoTrack.requestFrame?.();
-
-      const duration =
-        baseFrameDuration *
-        safeSpeed *
-        Math.max(0.1, numeric(frame.durationMultiplier, 1));
-
-      await wait(duration);
-      if (recorderError) throw recorderError;
     }
 
     onProgress?.('Finalizando e preparando o arquivo...');
-    // Allow the encoder to flush the last frame before waiting for the stop event.
-    await wait(250);
+    await waitMs(300);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
     if (recorderError) throw recorderError;
 
     const stopWaiter = createRecorderEventWaiter(
-      activeRecorder, 'stop', 15000,
+      activeRecorder,
+      'stop',
+      15000,
       'O navegador não conseguiu finalizar o vídeo. Tente novamente com menos quadros ou feche outras abas.'
     );
 
@@ -473,24 +549,21 @@ export async function exportSceneAsWebM(
     if (recorderError) throw recorderError;
 
     const outputMimeType = activeRecorder.mimeType || mimeType || 'video/webm';
-    if (!outputMimeType.toLowerCase().startsWith('video/webm')) {
-      throw new Error('O navegador selecionou um formato diferente de WebM. Use outro navegador para exportar.');
-    }
-
     const blob = new Blob(chunks, { type: outputMimeType });
-    if (blob.size < 2048) {
-      throw new Error('O navegador não conseguiu gravar os quadros. Tente novamente após reabrir o editor.');
+    if (blob.size < 1024) {
+      throw new Error('O navegador não conseguiu gravar os quadros. Tente exportar como GIF animado.');
     }
 
     return blob;
   } finally {
+    if (rafId) cancelAnimationFrame(rafId);
     if (recorder) {
       if (recorderErrorHandler) recorder.removeEventListener('error', recorderErrorHandler);
-
-      // Do not leave a live recorder behind when drawing, startup, or encoding fails.
       if (recorder.state !== 'inactive') {
         const cleanupWaiter = createRecorderEventWaiter(
-          recorder, 'stop', 3000,
+          recorder,
+          'stop',
+          3000,
           'A gravação foi interrompida durante a limpeza.'
         );
         try {
@@ -502,8 +575,8 @@ export async function exportSceneAsWebM(
         }
       }
     }
-
     stream?.getTracks().forEach((track) => track.stop());
+    canvas.remove();
   }
 }
 

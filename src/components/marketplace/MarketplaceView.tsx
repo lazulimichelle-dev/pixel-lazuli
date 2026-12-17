@@ -47,7 +47,7 @@ function makeCharacterSvg(item: MarketItem): string {
       'praia-tropical': '<rect width="640" height="420" fill="#8BD8FF"/><circle cx="500" cy="80" r="48" fill="#FFD166"/><path d="M0 240 Q160 180 320 240 T640 220 V420 H0Z" fill="#27B6D2"/><path d="M0 310 Q180 250 360 320 T640 290 V420 H0Z" fill="#F7D794"/><path d="M120 310q35-150 5-210q80 25 95 100q-45-25-95-20" fill="#238B63"/><path d="M125 310l-10-150" stroke="#8B5A2B" stroke-width="16"/>',
     };
     const sceneArt = scenes[item.id] || scenes['floresta-magica'];
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420">${sceneArt}</svg>`)}`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">${sceneArt}</svg>`)}`;
   }
   const art = item.id === 'lapis-aprendiz'
     ? '<path d="M160 82 C95 145 90 215 112 270 C135 330 265 330 288 270 C310 215 225 120 160 82Z" fill="#2563EB" stroke="#0F172A" stroke-width="9"/><ellipse cx="137" cy="205" rx="10" ry="14" fill="#0F172A"/><ellipse cx="203" cy="205" rx="10" ry="14" fill="#0F172A"/><path d="M145 238 Q170 265 195 238" fill="none" stroke="#0F172A" stroke-width="8" stroke-linecap="round"/>'
@@ -62,7 +62,7 @@ function makeCharacterSvg(item: MarketItem): string {
             : item.id === 'mimi-gatinha'
               ? '<path d="M95 145 L100 65 L160 115 L220 65 L235 150 Q250 270 165 285 Q80 270 95 145Z" fill="#F9A8D4" stroke="#9D174D" stroke-width="10"/><path d="M125 175l25 8 M185 183l25-8" stroke="#831843" stroke-width="8" stroke-linecap="round"/><path d="M155 205 Q170 220 185 205" fill="none" stroke="#831843" stroke-width="7"/><path d="M100 205l-45-10 M100 220l-45 5 M230 205l45-10 M230 220l45 5" stroke="#831843" stroke-width="5"/>'
               : '<rect x="92" y="100" width="156" height="170" rx="35" fill="#67E8F9" stroke="#164E63" stroke-width="10"/><rect x="125" y="145" width="25" height="30" rx="10" fill="#164E63"/><rect x="190" y="145" width="25" height="30" rx="10" fill="#164E63"/><path d="M140 215 H200" stroke="#164E63" stroke-width="9" stroke-linecap="round"/><path d="M170 100 V65 M145 65 H195" stroke="#164E63" stroke-width="8" stroke-linecap="round"/>';
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="50 40 260 300">${art}</svg>`)}`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="260" height="300" viewBox="50 40 260 300">${art}</svg>`)}`;
 }
 
 interface MarketplaceViewProps {
