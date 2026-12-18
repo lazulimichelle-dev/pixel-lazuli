@@ -406,22 +406,22 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-[#070B16] dark:text-slate-100 pb-20 md:pb-8 transition-colors">
+    <div className="pl-app-shell min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-[#070B16] dark:text-slate-100 pb-20 md:pb-8 transition-colors">
       {/* Top Bar Contract: Brand wordmark — 4 nav links — 1 primary CTA */}
-      <header className="sticky top-0 z-30 h-14 bg-white/90 dark:bg-[#0D1426]/95 backdrop-blur-md border-b border-slate-200 dark:border-[#263653]">
+      <header className="pl-topbar sticky top-0 z-30 h-14 bg-white/90 dark:bg-[#0D1426]/95 backdrop-blur-md border-b border-slate-200 dark:border-[#263653]">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
           <button
             type="button"
             onClick={() => setSection('home')}
             className="font-display text-lg sm:text-xl font-bold tracking-tight text-blue-600 dark:text-blue-400 whitespace-nowrap shrink-0 flex items-center gap-2"
           >
-            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white text-xs font-bold shadow-sm">
+            <span className="pl-logo-mark w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white text-xs font-bold shadow-sm">
               PL
             </span>
-            <span className="text-slate-900 dark:text-white">Pixel Lazúli</span>
+            <span className="pl-brand-name text-slate-900 dark:text-white">Pixel Lazúli</span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
+          <nav className="pl-desktop-nav hidden md:flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300">
             <button
               type="button"
               onClick={() => setSection('home')}
@@ -480,7 +480,7 @@ export default function App() {
               setNewModalCategory('animation');
               setNewModalOpen(true);
             }}
-            className="min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:brightness-110 active:scale-[0.98] shadow-lg shadow-blue-950/30 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0"
+            className="pl-primary-cta min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:brightness-110 active:scale-[0.98] shadow-lg shadow-blue-950/30 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Novo Projeto</span>
@@ -493,9 +493,9 @@ export default function App() {
         {section === 'home' && (
           <div className="space-y-10">
             {/* Studio Launchpad Hero */}
-            <section className="rounded-3xl bg-gradient-to-br from-[#0F1B3D] via-[#132048] to-[#1B1A4A] border border-blue-500/25 p-5 sm:p-8 text-white shadow-xl">
+            <section className="pl-hero rounded-3xl bg-gradient-to-br from-[#0F1B3D] via-[#132048] to-[#1B1A4A] border border-blue-500/25 p-5 sm:p-8 text-white shadow-xl">
               <div className="max-w-2xl space-y-3">
-                <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-balance">
+                <h1 className="pl-hero-title text-2xl sm:text-4xl font-bold tracking-tight text-balance">
                   Desenhe, anime quadro a quadro e dê vida às suas histórias
                 </h1>
                 <p className="text-sm sm:text-base text-blue-100/80 leading-relaxed">
@@ -513,7 +513,7 @@ export default function App() {
                     setNewModalCategory('drawing');
                     setNewModalOpen(true);
                   }}
-                  className="min-h-[68px] p-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-left flex items-center gap-3 transition-colors"
+                  className="pl-shortcut min-h-[68px] p-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-left flex items-center gap-3 transition-colors"
                 >
                   <span className="w-10 h-10 rounded-xl bg-sky-500/25 text-sky-300 flex items-center justify-center shrink-0">
                     <Brush className="w-5 h-5" />
@@ -530,7 +530,7 @@ export default function App() {
                     setNewModalCategory('animation');
                     setNewModalOpen(true);
                   }}
-                  className="min-h-[68px] p-3.5 rounded-2xl bg-blue-600 hover:bg-blue-500 border border-blue-400/40 text-left flex items-center gap-3 transition-colors"
+                  className="pl-shortcut pl-shortcut-primary min-h-[68px] p-3.5 rounded-2xl bg-blue-600 hover:bg-blue-500 border border-blue-400/40 text-left flex items-center gap-3 transition-colors"
                 >
                   <span className="w-10 h-10 rounded-xl bg-white/20 text-white flex items-center justify-center shrink-0">
                     <Film className="w-5 h-5" />
@@ -544,7 +544,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSection('characters')}
-                  className="min-h-[68px] p-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-left flex items-center gap-3 transition-colors"
+                  className="pl-shortcut min-h-[68px] p-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-left flex items-center gap-3 transition-colors"
                 >
                   <span className="w-10 h-10 rounded-xl bg-indigo-500/25 text-indigo-300 flex items-center justify-center shrink-0">
                     <Users className="w-5 h-5" />
@@ -558,7 +558,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSection('stories')}
-                  className="min-h-[68px] p-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-left flex items-center gap-3 transition-colors"
+                  className="pl-shortcut min-h-[68px] p-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-left flex items-center gap-3 transition-colors"
                 >
                   <span className="w-10 h-10 rounded-xl bg-violet-500/25 text-violet-300 flex items-center justify-center shrink-0">
                     <BookOpen className="w-5 h-5" />
@@ -635,7 +635,7 @@ export default function App() {
                     return (
                       <article
                         key={proj.id}
-                        className="group rounded-2xl border border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#10182E] overflow-hidden flex flex-col transition-colors hover:border-blue-500/60"
+                        className="pl-project-card group rounded-2xl border border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#10182E] overflow-hidden flex flex-col transition-colors hover:border-blue-500/60"
                       >
                         <button
                           type="button"
@@ -646,7 +646,7 @@ export default function App() {
                           }
                           className="w-full text-left flex-1 flex flex-col"
                         >
-                          <div className="aspect-[4/3] w-full bg-slate-100 dark:bg-[#0B1122] overflow-hidden flex items-center justify-center p-3">
+                          <div className="pl-project-thumb aspect-[4/3] w-full bg-slate-100 dark:bg-[#0B1122] overflow-hidden flex items-center justify-center p-3">
                             {proj.thumbnailDataUrl ? (
                               <img
                                 src={proj.thumbnailDataUrl}
@@ -784,7 +784,7 @@ export default function App() {
       {/* Mobile Fixed Bottom Tab Bar (Thumb Zone) */}
       <nav
         aria-label="Navegação principal"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-white/95 dark:bg-[#0B1124]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center"
+        className="pl-bottom-nav md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-white/95 dark:bg-[#0B1124]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center"
       >
         {[
           { id: 'home' as AppSection, label: 'Início', icon: Home },
@@ -800,7 +800,7 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setSection(item.id)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+              className={`pl-bottom-nav-item min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
                 active
                   ? 'text-blue-600 dark:text-blue-400'
                   : 'text-slate-500 dark:text-slate-400'
