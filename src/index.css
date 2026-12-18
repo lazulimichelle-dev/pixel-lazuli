@@ -92,3 +92,148 @@
   nav[aria-label="Navegação principal"] button { min-width: 0; padding-inline: 1px; }
   nav[aria-label="Navegação principal"] button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }
+
+
+/* Renovação visual Pixel Lazúli: somente apresentação, sem alterar a lógica do app. */
+.pl-app-shell {
+  background:
+    radial-gradient(1.5px 1.5px at 12% 18%, rgba(255,255,255,.72) 50%, transparent 51%),
+    radial-gradient(1px 1px at 78% 8%, rgba(255,217,102,.78) 50%, transparent 51%),
+    radial-gradient(1.2px 1.2px at 34% 64%, rgba(190,220,255,.62) 50%, transparent 51%),
+    radial-gradient(1px 1px at 88% 42%, rgba(255,255,255,.58) 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 58% 86%, rgba(255,217,102,.58) 50%, transparent 51%),
+    radial-gradient(900px 520px at 85% -10%, rgba(139,92,246,.17), transparent 60%),
+    radial-gradient(800px 500px at -10% 0%, rgba(46,124,246,.16), transparent 60%),
+    linear-gradient(180deg, #070B16, #0A1024 55%, #0D1230);
+}
+.pl-topbar {
+  background: rgba(8,12,26,.88) !important;
+  border-color: rgba(125,180,255,.18) !important;
+  box-shadow: 0 8px 30px rgba(2,6,20,.16);
+}
+.pl-logo-mark {
+  width: 40px !important;
+  height: 40px !important;
+  border-radius: 14px !important;
+  background: linear-gradient(135deg,#2E7CF6,#5B5BD6 55%,#8B5CF6) !important;
+  box-shadow: 0 8px 22px rgba(46,124,246,.38) !important;
+}
+.pl-brand-name {
+  color: #fff !important;
+  letter-spacing: -.035em;
+  font-weight: 800;
+}
+.pl-desktop-nav button {
+  border: 0 !important;
+  border-radius: 999px !important;
+  padding: 9px 13px !important;
+  color: #93A4C8 !important;
+  transition: background .18s ease, color .18s ease, transform .18s ease;
+}
+.pl-desktop-nav button:hover {
+  color: #fff !important;
+  background: rgba(46,124,246,.12);
+}
+.pl-desktop-nav button[class*="border-blue-500"],
+.pl-desktop-nav button[class*="border-blue-400"] {
+  color: #fff !important;
+  background: rgba(46,124,246,.22) !important;
+  border-color: transparent !important;
+  box-shadow: inset 0 0 0 1px rgba(125,180,255,.12);
+}
+.pl-primary-cta {
+  border-radius: 999px !important;
+  background: linear-gradient(120deg,#2E7CF6,#5B5BD6 55%,#8B5CF6) !important;
+  box-shadow: 0 10px 26px rgba(80,80,220,.34) !important;
+}
+.pl-hero {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  border-radius: 34px !important;
+  border-color: rgba(125,180,255,.30) !important;
+  background: linear-gradient(120deg,rgba(18,39,92,.96),rgba(42,27,99,.95) 55%,rgba(69,30,110,.94)) !important;
+  box-shadow: 0 24px 60px rgba(2,6,20,.40) !important;
+}
+.pl-hero::after {
+  content: "";
+  position: absolute;
+  width: 300px;
+  height: 300px;
+  right: -100px;
+  top: -150px;
+  border-radius: 50%;
+  background: radial-gradient(circle,rgba(125,180,255,.18),transparent 68%);
+  pointer-events: none;
+  z-index: 0;
+}
+.pl-hero > * { position: relative; z-index: 1; }
+.pl-hero-title { letter-spacing: -.04em; line-height: 1.12 !important; }
+.pl-shortcut {
+  min-height: 92px !important;
+  border-radius: 25px !important;
+  border-color: rgba(125,180,255,.22) !important;
+  background: rgba(13,20,38,.88) !important;
+  transition: transform .18s ease, border-color .18s ease, background .18s ease !important;
+}
+.pl-shortcut:hover {
+  transform: translateY(-3px);
+  border-color: rgba(125,180,255,.55) !important;
+  background: rgba(20,34,65,.96) !important;
+}
+.pl-shortcut-primary {
+  background: linear-gradient(120deg,rgba(46,124,246,.95),rgba(91,91,214,.94) 60%,rgba(139,92,246,.92)) !important;
+  border-color: rgba(165,165,255,.38) !important;
+}
+.pl-project-card {
+  border-radius: 27px !important;
+  border-color: rgba(125,180,255,.20) !important;
+  background: rgba(13,20,38,.92) !important;
+  box-shadow: 0 12px 30px rgba(2,6,20,.18);
+  transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease !important;
+}
+.pl-project-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(125,180,255,.52) !important;
+  box-shadow: 0 18px 38px rgba(2,6,20,.28);
+}
+.pl-project-thumb {
+  aspect-ratio: 16 / 10 !important;
+  background: #111B33 !important;
+}
+@media (max-width: 767px) {
+  .pl-topbar { height: 60px !important; }
+  .pl-bottom-nav {
+    left: 10px !important;
+    right: 10px !important;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+    height: 68px !important;
+    padding: 5px 6px !important;
+    border: 1px solid rgba(125,180,255,.30) !important;
+    border-radius: 999px !important;
+    background: rgba(13,20,38,.96) !important;
+    box-shadow: 0 18px 40px rgba(0,0,0,.48);
+  }
+  .pl-bottom-nav-item {
+    min-height: 54px !important;
+    border-radius: 999px !important;
+    gap: 3px !important;
+    color: #93A4C8 !important;
+    transition: background .18s ease, color .18s ease;
+  }
+  .pl-bottom-nav-item[class*="text-blue-600"],
+  .pl-bottom-nav-item[class*="text-blue-400"] {
+    color: #fff !important;
+    background: linear-gradient(120deg,#2E7CF6,#5B5BD6 55%,#8B5CF6) !important;
+    box-shadow: 0 6px 18px rgba(46,124,246,.24);
+  }
+  .pl-bottom-nav-item span {
+    font-size: 9px !important;
+    letter-spacing: -.02em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pl-shortcut, .pl-project-card, .pl-desktop-nav button, .pl-bottom-nav-item {
+    transition: none !important;
+  }
+}
