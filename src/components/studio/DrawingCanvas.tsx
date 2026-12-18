@@ -22,6 +22,8 @@ interface DrawingCanvasProps {
   onTransformElement?: (id: string, patch: Pick<SceneElement, 'x' | 'y' | 'width' | 'height' | 'rotation'>) => void;
   prevFrameImageDataUrl?: string;
   nextFrameImageDataUrl?: string;
+  prevFrameElements?: SceneElement[];
+  nextFrameElements?: SceneElement[];
   onionSkinEnabled: boolean;
   onionSkinPrevOpacity: number;
   onionSkinNextOpacity: number;
@@ -60,6 +62,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       onTransformElement,
       prevFrameImageDataUrl,
       nextFrameImageDataUrl,
+      prevFrameElements = [],
+      nextFrameElements = [],
       onionSkinEnabled,
       onionSkinPrevOpacity,
       onionSkinNextOpacity,
@@ -834,32 +838,24 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             const angle = (item.rotation * Math.PI) / 180;
             return <div key={point.id} title={point.name + ' · ' + point.kind} className="pointer-events-none absolute z-10 flex items-center justify-center rounded-full border-2 border-white shadow-lg" style={{ left: ox + dx * Math.cos(angle) - dy * Math.sin(angle), top: oy + dx * Math.sin(angle) + dy * Math.cos(angle), width: 16, height: 16, transform: 'translate(-50%, -50%)', backgroundColor: point.kind === 'fixed' ? '#F59E0B' : point.kind === 'joint' ? '#8B5CF6' : '#10B981' }} />;
           }))}
-          {/* Onion Skin: Previous Frame (subtle sky-blue tint) */}
-          {onionSkinEnabled && !isPlaying && prevFrameImageDataUrl && (
-            <img
-              src={prevFrameImageDataUrl}
-              alt=""
-              draggable={false}
-              className="pointer-events-none absolute inset-0 w-full h-full object-contain"
-              style={{
-                opacity: onionSkinPrevOpacity,
-                filter: 'sepia(1) hue-rotate(175deg) saturate(2.4)',
-              }}
-            />
+          {/* Onion Skin: previous frame composition, without editing its source data. */}
+          {onionSkinEnabled && !isPlaying && (prevFrameImageDataUrl || prevFrameElements.some((item) => item.visible)) && (
+            <div className="pointer-events-none absolute inset-0" aria-hidden="true" style={{ opacity: onionSkinPrevOpacity, filter: 'sepia(1) hue-rotate(175deg) saturate(2.4)' }}>
+              {prevFrameImageDataUrl && <img src={prevFrameImageDataUrl} alt="" draggable={false} className="absolute inset-0 h-full w-full object-fill" />}
+              {prevFrameElements.filter((item) => item.visible).map((item) => (
+                <img key={'onion-prev-' + item.id} src={item.imageDataUrl} alt="" draggable={false} className="absolute" style={{ left: item.x, top: item.y, width: item.width, height: item.height, opacity: item.opacity, transform: 'rotate(' + item.rotation + 'deg)', transformOrigin: ((item.pivotX ?? 0.5) * 100) + '% ' + ((item.pivotY ?? 0.5) * 100) + '%', objectFit: 'contain' }} />
+              ))}
+            </div>
           )}
 
-          {/* Onion Skin: Next Frame (subtle violet tint) */}
-          {onionSkinEnabled && !isPlaying && nextFrameImageDataUrl && (
-            <img
-              src={nextFrameImageDataUrl}
-              alt=""
-              draggable={false}
-              className="pointer-events-none absolute inset-0 w-full h-full object-contain"
-              style={{
-                opacity: onionSkinNextOpacity,
-                filter: 'sepia(1) hue-rotate(235deg) saturate(2.4)',
-              }}
-            />
+          {/* Onion Skin: next frame composition, without editing its source data. */}
+          {onionSkinEnabled && !isPlaying && (nextFrameImageDataUrl || nextFrameElements.some((item) => item.visible)) && (
+            <div className="pointer-events-none absolute inset-0" aria-hidden="true" style={{ opacity: onionSkinNextOpacity, filter: 'sepia(1) hue-rotate(235deg) saturate(2.4)' }}>
+              {nextFrameImageDataUrl && <img src={nextFrameImageDataUrl} alt="" draggable={false} className="absolute inset-0 h-full w-full object-fill" />}
+              {nextFrameElements.filter((item) => item.visible).map((item) => (
+                <img key={'onion-next-' + item.id} src={item.imageDataUrl} alt="" draggable={false} className="absolute" style={{ left: item.x, top: item.y, width: item.width, height: item.height, opacity: item.opacity, transform: 'rotate(' + item.rotation + 'deg)', transformOrigin: ((item.pivotX ?? 0.5) * 100) + '% ' + ((item.pivotY ?? 0.5) * 100) + '%', objectFit: 'contain' }} />
+              ))}
+            </div>
           )}
 
           {/* Active Frame Canvas */}
