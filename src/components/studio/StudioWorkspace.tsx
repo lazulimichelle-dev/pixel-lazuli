@@ -135,6 +135,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [exportingLabel, setExportingLabel] = useState<string | null>(null);
   const [webmDownload, setWebmDownload] = useState<{ url: string; filename: string } | null>(null);
   const [webmExportError, setWebmExportError] = useState<string | null>(null);
+  const [cleanRecordingActive, setCleanRecordingActive] = useState(false);
+  const [cleanRecordingUrl, setCleanRecordingUrl] = useState<string | null>(null);
   const [exportSpeed, setExportSpeed] = useState(5);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
 
@@ -144,8 +146,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   useEffect(() => {
     return () => {
       if (webmDownload?.url) URL.revokeObjectURL(webmDownload.url);
+      if (cleanRecordingUrl) URL.revokeObjectURL(cleanRecordingUrl);
     };
-  }, [webmDownload?.url]);
+  }, [webmDownload?.url, cleanRecordingUrl]);
 
   // Sync when opening a different project
   useEffect(() => {
@@ -970,6 +973,32 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     }
   };
 
+  const startCleanRecording = () => {
+    setIsPlaying(false);
+    if (!canvasHandleRef.current?.startCleanRecording()) {
+      showToast('Gravação limpa não disponível neste navegador.');
+      return;
+    }
+    setCleanRecordingActive(true);
+    showToast('Gravação limpa iniciada. O desenho fantasma não será gravado.');
+  };
+
+  const stopCleanRecording = async () => {
+    try {
+      const blob = await canvasHandleRef.current?.stopCleanRecording();
+      if (!blob || blob.size === 0) throw new Error('O vídeo ficou vazio.');
+      setCleanRecordingUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return URL.createObjectURL(blob);
+      });
+      setCleanRecordingActive(false);
+      showToast('Vídeo pronto! Toque em Baixar gravação.');
+    } catch (error) {
+      setCleanRecordingActive(false);
+      showToast(error instanceof Error ? error.message : 'Falha ao finalizar a gravação.');
+    }
+  };
+
   const handleArtworkModeChange = (mode: ArtworkMode) => {
     persistDraft(
       {
@@ -1622,6 +1651,23 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               <Eye className="w-4 h-4" />
               <span className="hidden sm:inline">Onion Skin</span>
             </button>
+
+            <div className="flex items-center gap-1">
+              {!cleanRecordingActive ? (
+                <button type="button" disabled={isPlaying} onClick={startCleanRecording} className="min-h-[44px] px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-200 text-xs font-semibold flex items-center gap-2 disabled:opacity-40">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> Gravar desenho
+                </button>
+              ) : (
+                <button type="button" onClick={() => void stopCleanRecording()} className="min-h-[44px] px-3 rounded-xl bg-rose-600 text-white text-xs font-semibold flex items-center gap-2">
+                  <Square className="h-3.5 w-3.5 fill-current" /> Finalizar
+                </button>
+              )}
+              {cleanRecordingUrl && (
+                <a href={cleanRecordingUrl} download={`${sanitizeFilename(draft.title)}-gravacao-limpa.webm`} className="min-h-[44px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap">
+                  <Download className="h-4 w-4" /> Baixar gravação
+                </a>
+              )}
+            </div>
 
             <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-xl px-2 min-h-[44px]">
               <span className="text-[11px] text-slate-400">FPS</span>
