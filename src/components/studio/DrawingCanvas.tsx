@@ -302,8 +302,75 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const canvas = canvasRef.current;
           return canvas ? canvas.toDataURL('image/png') : frameImageDataUrl;
         },
+        startCleanRecording: () => {
+          const source = canvasRef.current;
+          if (!source || typeof MediaRecorder === 'undefined' || typeof source.captureStream !== 'function' || cleanRecordingRef.current) return false;
+          const output = document.createElement('canvas');
+          output.width = width;
+          output.height = height;
+          const context = output.getContext('2d');
+          if (!context) return false;
+          const images = sceneElements.filter((item) => item.visible && item.imageDataUrl).map((item) => {
+            const image = new Image();
+            image.src = item.imageDataUrl;
+            return { item, image };
+          });
+          const paint = () => {
+            context.clearRect(0, 0, width, height);
+            if (backgroundColor !== 'transparent') {
+              context.fillStyle = backgroundColor;
+              context.fillRect(0, 0, width, height);
+            }
+            context.drawImage(source, 0, 0, width, height);
+            images.forEach(({ item, image }) => {
+              if (!image.complete || !image.naturalWidth) return;
+              context.save();
+              context.globalAlpha = item.opacity;
+              const px = item.x + (item.pivotX ?? 0.5) * item.width;
+              const py = item.y + (item.pivotY ?? 0.5) * item.height;
+              context.translate(px, py);
+              context.rotate((item.rotation * Math.PI) / 180);
+              context.drawImage(image, -((item.pivotX ?? 0.5) * item.width), -((item.pivotY ?? 0.5) * item.height), item.width, item.height);
+              context.restore();
+            });
+            const active = cleanRecordingRef.current;
+            if (active) active.rafId = requestAnimationFrame(paint);
+          };
+          const stream = output.captureStream(30);
+          const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+            ? 'video/webm;codecs=vp9'
+            : MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm';
+          try {
+            const recorder = new MediaRecorder(stream, { mimeType });
+            const chunks: BlobPart[] = [];
+            recorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
+            recorder.start(250);
+            cleanRecordingRef.current = { recorder, stream, rafId: requestAnimationFrame(paint), chunks, resolve: null };
+            return true;
+          } catch {
+            stream.getTracks().forEach((track) => track.stop());
+            return false;
+          }
+        },
+        stopCleanRecording: () => new Promise<Blob>((resolve, reject) => {
+          const active = cleanRecordingRef.current;
+          if (!active) { reject(new Error('Nenhuma gravação está em andamento.')); return; }
+          active.recorder.onstop = () => {
+            cancelAnimationFrame(active.rafId);
+            active.stream.getTracks().forEach((track) => track.stop());
+            cleanRecordingRef.current = null;
+            resolve(new Blob(active.chunks, { type: active.recorder.mimeType || 'video/webm' }));
+          };
+          active.recorder.onerror = () => {
+            cancelAnimationFrame(active.rafId);
+            active.stream.getTracks().forEach((track) => track.stop());
+            cleanRecordingRef.current = null;
+            reject(new Error('Não foi possível concluir a gravação.'));
+          };
+          if (active.recorder.state !== 'inactive') active.recorder.stop();
+        }),
       }),
-      [width, height, frameImageDataUrl, commitCurrentCanvas, emitHistoryFlags, pushHistory, fitCanvasToContainer, onZoomChange]
+      [width, height, frameImageDataUrl, sceneElements, backgroundColor, commitCurrentCanvas, emitHistoryFlags, pushHistory, fitCanvasToContainer, onZoomChange]
     );
 
     const clientToCanvasPoint = (clientX: number, clientY: number, pressure: number): Point => {
