@@ -402,9 +402,10 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
                 ? 'video/webm;codecs=vp9'
                 : MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm';
 
+          let stream: MediaStream | null = null;
           try {
             paint();
-            const stream = output.captureStream(30);
+            stream = output.captureStream(30);
             const recorder = new MediaRecorder(stream, { mimeType });
             const chunks: BlobPart[] = [];
             recorder.ondataavailable = (event) => {
@@ -420,6 +421,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             };
             return true;
           } catch {
+            stream?.getTracks().forEach((track) => track.stop());
             return false;
           }
         },
