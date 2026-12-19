@@ -52,7 +52,7 @@ interface Point {
 }
 
 type CleanRecordingSession =
-  | { mode: 'webcodecs'; stream: MediaStream; rafId: number; frameId: string; encoder: VideoEncoder; finalize: () => Blob; startedAt: number; lastFrameAt: number; lastTimestamp: number; error: Error | null }
+  | { mode: 'webcodecs'; stream: MediaStream; rafId: number; frameId: string; encoder: VideoEncoder; finalize: () => Blob; startedAt: number; lastFrameAt: number; lastTimestamp: number; errorState: { error: Error | null } }
   | { mode: 'mediarecorder'; stream: MediaStream; rafId: number; frameId: string; recorder: MediaRecorder; chunks: BlobPart[] };
 
 const MAX_HISTORY = 30;
@@ -406,7 +406,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
                     active.lastFrameAt = now;
                     active.lastTimestamp = timestamp;
                   } catch (error) {
-                    active.error = error instanceof Error ? error : new Error('Falha ao codificar o quadro da gravação.');
+                    active.errorState.error = error instanceof Error ? error : new Error('Falha ao codificar o quadro da gravação.');
                   } finally {
                     videoFrame.close();
                   }
@@ -448,17 +448,17 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
                 video: { codec: 'avc', width, height },
                 fastStart: 'in-memory',
               });
-              let encoderError: Error | null = null;
+              const encoderErrorState: { error: Error | null } = { error: null };
               const encoder = new VideoEncoder({
                 output: (chunk, metadata) => muxer.addVideoChunk(chunk, metadata),
-                error: (error) => { encoderError = error instanceof Error ? error : new Error('Falha ao codificar o vídeo MP4.'); },
+                error: (error) => { encoderErrorState.error = error instanceof Error ? error : new Error('Falha ao codificar o vídeo MP4.'); },
               });
               encoder.configure(h264Config);
               stream = output.captureStream(30);
               cleanRecordingRef.current = {
                 mode: 'webcodecs', stream, rafId: 0, frameId, encoder,
                 finalize: () => { muxer.finalize(); return new Blob([target.buffer], { type: 'video/mp4' }); },
-                startedAt: performance.now(), lastFrameAt: 0, lastTimestamp: -1, error: encoderError,
+                startedAt: performance.now(), lastFrameAt: 0, lastTimestamp: -1, errorState: encoderErrorState,
               };
               // Ensure the initial image is encoded immediately, before the animation loop.
               const firstFrame = new VideoFrame(output, { timestamp: 0, duration: 33_333 });
@@ -497,7 +497,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           try {
             if (active.mode === 'webcodecs') {
               await active.encoder.flush();
-              if (active.error) throw active.error;
+              if (active.errorState.error) throw active.errorState.error;
               if (active.encoder.state !== 'closed') active.encoder.close();
               const blob = active.finalize();
               if (blob.size < 1024) throw new Error('O MP4 gerado ficou vazio.');
@@ -512,6 +512,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             if (blob.size < 1024) throw new Error('O vídeo gerado ficou vazio.');
             return blob;
           } finally {
+            if (active.mode === 'webcodecs' && active.encoder.state !== 'closed') active.encoder.close();
             active.stream.getTracks().forEach((track) => track.stop());
             cleanRecordingRef.current = null;
           }
