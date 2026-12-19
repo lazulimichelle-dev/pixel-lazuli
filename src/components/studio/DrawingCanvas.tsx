@@ -52,7 +52,7 @@ interface Point {
 }
 
 type CleanRecordingSession =
-  | { mode: 'webcodecs'; stream: MediaStream; rafId: number; frameId: string; encoder: VideoEncoder; finalize: () => Blob; startedAt: number; lastFrameAt: number; lastTimestamp: number; errorState: { error: Error | null } }
+  | { mode: 'webcodecs'; rafId: number; frameId: string; encoder: VideoEncoder; finalize: () => Blob; startedAt: number; lastFrameAt: number; lastTimestamp: number; errorState: { error: Error | null } }
   | { mode: 'mediarecorder'; stream: MediaStream; rafId: number; frameId: string; recorder: MediaRecorder; chunks: BlobPart[] };
 
 const MAX_HISTORY = 30;
@@ -100,9 +100,12 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       const active = cleanRecordingRef.current;
       if (!active) return;
       cancelAnimationFrame(active.rafId);
-      if (active.mode === 'mediarecorder' && active.recorder.state !== 'inactive') active.recorder.stop();
-      if (active.mode === 'webcodecs' && active.encoder.state !== 'closed') active.encoder.close();
-      active.stream.getTracks().forEach((track) => track.stop());
+      if (active.mode === 'mediarecorder') {
+        if (active.recorder.state !== 'inactive') active.recorder.stop();
+        active.stream.getTracks().forEach((track) => track.stop());
+      } else if (active.encoder.state !== 'closed') {
+        active.encoder.close();
+      }
       cleanRecordingRef.current = null;
     }, []);
 
@@ -454,9 +457,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
                 error: (error) => { encoderErrorState.error = error instanceof Error ? error : new Error('Falha ao codificar o vídeo MP4.'); },
               });
               encoder.configure(h264Config);
-              stream = output.captureStream(30);
               cleanRecordingRef.current = {
-                mode: 'webcodecs', stream, rafId: 0, frameId, encoder,
+                mode: 'webcodecs', rafId: 0, frameId, encoder,
                 finalize: () => { muxer.finalize(); return new Blob([target.buffer], { type: 'video/mp4' }); },
                 startedAt: performance.now(), lastFrameAt: 0, lastTimestamp: -1, errorState: encoderErrorState,
               };
@@ -512,8 +514,11 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             if (blob.size < 1024) throw new Error('O vídeo gerado ficou vazio.');
             return blob;
           } finally {
-            if (active.mode === 'webcodecs' && active.encoder.state !== 'closed') active.encoder.close();
-            active.stream.getTracks().forEach((track) => track.stop());
+            if (active.mode === 'webcodecs') {
+              if (active.encoder.state !== 'closed') active.encoder.close();
+            } else {
+              active.stream.getTracks().forEach((track) => track.stop());
+            }
             cleanRecordingRef.current = null;
           }
         },
