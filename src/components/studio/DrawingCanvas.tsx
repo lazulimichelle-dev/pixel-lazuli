@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { DrawingTool, SceneElement } from '../../types/studio';
 import { floodFillImageData, loadImage, rgbToHex } from '../../utils/canvasHelpers';
 
@@ -10,7 +10,7 @@ export interface DrawingCanvasHandle {
   resetView: () => void;
   zoomBy: (factor: number) => void;
   getImageDataUrl: () => string;
-  startCleanRecording: () => boolean;
+  startCleanRecording: () => Promise<boolean>;
   stopCleanRecording: () => Promise<Blob>;
 }
 
@@ -88,7 +88,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const containerRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
-    const cleanRecordingRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; rafId: number; chunks: BlobPart[]; resolve: ((blob: Blob) => void) | null } | null>(null);
+    const cleanRecordingRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; rafId: number; chunks: BlobPart[]; frameId: string } | null>(null);
+    const currentFrameIdRef = useRef(frameId);
+    currentFrameIdRef.current = frameId;
     useEffect(() => () => {
       const active = cleanRecordingRef.current;
       if (!active) return;
@@ -204,8 +206,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       };
     }, []);
 
-    // Load frame image onto main canvas whenever frameId or playback frame changes
-    useEffect(() => {
+    // Load frame image before paint on frame changes, preventing a previous frame from being captured.
+    useLayoutEffect(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -217,8 +219,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       }
 
       let cancelled = false;
+      loadedFrameKeyRef.current = '';
+      ctx.clearRect(0, 0, width, height);
       const load = async () => {
-        ctx.clearRect(0, 0, width, height);
         if (frameImageDataUrl) {
           try {
             const img = await loadImage(frameImageDataUrl);
@@ -313,41 +316,84 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const canvas = canvasRef.current;
           return canvas ? canvas.toDataURL('image/png') : frameImageDataUrl;
         },
-        startCleanRecording: () => {
+        startCleanRecording: async () => {
           const source = canvasRef.current;
-          if (!source || typeof MediaRecorder === 'undefined' || typeof source.captureStream !== 'function' || cleanRecordingRef.current) return false;
+          if (
+            !source ||
+            loadedFrameKeyRef.current !== frameId ||
+            typeof MediaRecorder === 'undefined' ||
+            typeof source.captureStream !== 'function' ||
+            cleanRecordingRef.current
+          ) return false;
+
           const output = document.createElement('canvas');
           output.width = width;
           output.height = height;
           const context = output.getContext('2d');
           if (!context) return false;
-          const images = sceneElements.filter((item) => item.visible && item.imageDataUrl).map((item) => {
-            const image = new Image();
-            image.src = item.imageDataUrl;
-            return { item, image };
-          });
+
+          // Wait for every current-frame element to decode before starting the recording.
+          // This avoids recording a partial first frame while imported layers are still loading.
+          const visibleElements = sceneElements.filter((item) => item.visible && item.imageDataUrl);
+          let decodedImages: Array<{ item: SceneElement; image: HTMLImageElement }>;
+          try {
+            decodedImages = await Promise.all(
+              visibleElements.map(async (item) => ({ item, image: await loadImage(item.imageDataUrl) }))
+            );
+          } catch {
+            return false;
+          }
+
+          // The user may have changed frames while image decoding was in progress.
+          if (
+            currentFrameIdRef.current !== frameId ||
+            loadedFrameKeyRef.current !== frameId ||
+            canvasRef.current !== source
+          ) return false;
+
           const paint = () => {
             context.clearRect(0, 0, width, height);
             if (backgroundColor !== 'transparent') {
               context.fillStyle = backgroundColor;
               context.fillRect(0, 0, width, height);
             }
-            images.forEach(({ item, image }) => {
-              if (!image.complete || !image.naturalWidth) return;
+
+            // The raster canvas is the current frame's editable drawing.
+            context.drawImage(source, 0, 0, width, height);
+
+            // Independent scene elements are rendered above the raster, matching the editor's visual stack.
+            // Use object-fit: contain geometry and the same pivot/rotation behavior as the on-screen layers.
+            decodedImages.forEach(({ item, image }) => {
+              const pivotX = item.pivotX ?? 0.5;
+              const pivotY = item.pivotY ?? 0.5;
+              const naturalWidth = image.naturalWidth || image.width || item.width;
+              const naturalHeight = image.naturalHeight || image.height || item.height;
+              const containScale = Math.min(item.width / naturalWidth, item.height / naturalHeight);
+              const drawWidth = naturalWidth * containScale;
+              const drawHeight = naturalHeight * containScale;
+              const offsetX = (item.width - drawWidth) / 2;
+              const offsetY = (item.height - drawHeight) / 2;
+
               context.save();
-              context.globalAlpha = item.opacity;
-              const px = item.x + (item.pivotX ?? 0.5) * item.width;
-              const py = item.y + (item.pivotY ?? 0.5) * item.height;
-              context.translate(px, py);
-              context.rotate((item.rotation * Math.PI) / 180);
-              context.drawImage(image, -((item.pivotX ?? 0.5) * item.width), -((item.pivotY ?? 0.5) * item.height), item.width, item.height);
+              context.globalAlpha = Math.max(0, Math.min(1, item.opacity ?? 1));
+              context.translate(item.x + pivotX * item.width, item.y + pivotY * item.height);
+              context.rotate(((item.rotation || 0) * Math.PI) / 180);
+              context.drawImage(
+                image,
+                -pivotX * item.width + offsetX,
+                -pivotY * item.height + offsetY,
+                drawWidth,
+                drawHeight
+              );
               context.restore();
             });
-            context.drawImage(source, 0, 0, width, height);
+
             const active = cleanRecordingRef.current;
-            if (active) active.rafId = requestAnimationFrame(paint);
+            if (active && active.frameId === currentFrameIdRef.current) {
+              active.rafId = requestAnimationFrame(paint);
+            }
           };
-          const stream = output.captureStream(30);
+
           const mimeType = MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42E01E')
             ? 'video/mp4;codecs=avc1.42E01E'
             : MediaRecorder.isTypeSupported('video/mp4')
@@ -355,15 +401,25 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               : MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
                 ? 'video/webm;codecs=vp9'
                 : MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm';
+
           try {
+            paint();
+            const stream = output.captureStream(30);
             const recorder = new MediaRecorder(stream, { mimeType });
             const chunks: BlobPart[] = [];
-            recorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
+            recorder.ondataavailable = (event) => {
+              if (event.data.size > 0) chunks.push(event.data);
+            };
             recorder.start(250);
-            cleanRecordingRef.current = { recorder, stream, rafId: requestAnimationFrame(paint), chunks, resolve: null };
+            cleanRecordingRef.current = {
+              recorder,
+              stream,
+              rafId: requestAnimationFrame(paint),
+              chunks,
+              frameId,
+            };
             return true;
           } catch {
-            stream.getTracks().forEach((track) => track.stop());
             return false;
           }
         },
