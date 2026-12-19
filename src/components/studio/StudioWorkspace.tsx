@@ -974,14 +974,19 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     }
   };
 
-  const startCleanRecording = () => {
+  const startCleanRecording = async () => {
     setIsPlaying(false);
-    if (!canvasHandleRef.current?.startCleanRecording()) {
-      showToast('Gravação limpa não disponível neste navegador.');
-      return;
+    try {
+      const started = await canvasHandleRef.current?.startCleanRecording();
+      if (!started) {
+        showToast('O quadro ainda está sendo carregado ou a gravação não está disponível. Aguarde um instante e tente novamente.');
+        return;
+      }
+      setCleanRecordingActive(true);
+      showToast('Gravação limpa iniciada. O desenho fantasma não será gravado.');
+    } catch {
+      showToast('Não foi possível iniciar a gravação limpa. Tente novamente.');
     }
-    setCleanRecordingActive(true);
-    showToast('Gravação limpa iniciada. O desenho fantasma não será gravado.');
   };
 
   const stopCleanRecording = async () => {
