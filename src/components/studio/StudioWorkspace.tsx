@@ -77,6 +77,13 @@ const TOOL_ITEMS: { id: DrawingTool; label: string; icon: React.ComponentType<{ 
   { id: 'select', label: 'Selecionar / mover', icon: Move },
   { id: 'brush', label: 'Pincel', icon: Pen },
   { id: 'pencil', label: 'Lápis', icon: Pencil },
+  { id: 'coloredPencil', label: 'Lápis de cor', icon: Pencil },
+  { id: 'crayon', label: 'Giz de cera', icon: Pen },
+  { id: 'spray', label: 'Spray', icon: Circle },
+  { id: 'charcoal', label: 'Carvão', icon: Pen },
+  { id: 'softBrush', label: 'Esfumar', icon: Circle },
+  { id: 'watercolor', label: 'Aquarela', icon: PaintBucket },
+  { id: 'paintBrush', label: 'Pincel de pintura', icon: Pen },
   { id: 'marker', label: 'Marcador', icon: Minus },
   { id: 'eraser', label: 'Borracha', icon: Eraser },
   { id: 'fill', label: 'Preencher', icon: PaintBucket },
@@ -521,7 +528,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const activateTool = async (nextTool: DrawingTool) => {
     const toolsThatPaintOnTheWholeArtwork: DrawingTool[] = [
-      'brush', 'pencil', 'marker', 'eraser', 'fill', 'line', 'rect', 'circle', 'triangle', 'eyedropper',
+      'brush', 'pencil', 'coloredPencil', 'crayon', 'spray', 'charcoal', 'softBrush', 'watercolor', 'paintBrush', 'marker', 'eraser', 'fill', 'line', 'rect', 'circle', 'triangle', 'eyedropper',
     ];
     if (toolsThatPaintOnTheWholeArtwork.includes(nextTool) && sceneElements.length > 0) {
       try {
