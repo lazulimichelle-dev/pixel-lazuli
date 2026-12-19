@@ -137,6 +137,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [webmExportError, setWebmExportError] = useState<string | null>(null);
   const [cleanRecordingActive, setCleanRecordingActive] = useState(false);
   const [cleanRecordingUrl, setCleanRecordingUrl] = useState<string | null>(null);
+  const [cleanRecordingExtension, setCleanRecordingExtension] = useState<'mp4' | 'webm'>('webm');
   const [exportSpeed, setExportSpeed] = useState(5);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
 
@@ -987,6 +988,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     try {
       const blob = await canvasHandleRef.current?.stopCleanRecording();
       if (!blob || blob.size === 0) throw new Error('O vídeo ficou vazio.');
+      setCleanRecordingExtension(blob.type.toLowerCase().includes('mp4') ? 'mp4' : 'webm');
       setCleanRecordingUrl((previous) => {
         if (previous) URL.revokeObjectURL(previous);
         return URL.createObjectURL(blob);
@@ -1663,7 +1665,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 </button>
               )}
               {cleanRecordingUrl && (
-                <a href={cleanRecordingUrl} download={`${sanitizeFilename(draft.title)}-gravacao-limpa.webm`} className="min-h-[44px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap">
+                <a href={cleanRecordingUrl} download={`${sanitizeFilename(draft.title)}-gravacao-limpa.${cleanRecordingExtension}`} className="min-h-[44px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap">
                   <Download className="h-4 w-4" /> Baixar gravação
                 </a>
               )}
