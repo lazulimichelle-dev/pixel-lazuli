@@ -531,28 +531,120 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           pressure: point.pressure,
         };
       });
-      ctx.save();
-      const latestPressure = stablePoints[stablePoints.length - 1].pressure;
-      applyStrokeStyle(ctx, activeTool, latestPressure);
 
-      if (stablePoints.length === 1) {
+      const tracePath = (offsetX = 0, offsetY = 0) => {
         ctx.beginPath();
-        ctx.arc(stablePoints[0].x, stablePoints[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-        return;
-      }
+        if (stablePoints.length === 1) {
+          ctx.arc(stablePoints[0].x + offsetX, stablePoints[0].y + offsetY, Math.max(0.7, ctx.lineWidth / 2), 0, Math.PI * 2);
+          ctx.fill();
+          return;
+        }
+        ctx.moveTo(stablePoints[0].x + offsetX, stablePoints[0].y + offsetY);
+        for (let i = 1; i < stablePoints.length - 1; i++) {
+          const midX = (stablePoints[i].x + stablePoints[i + 1].x) / 2;
+          const midY = (stablePoints[i].y + stablePoints[i + 1].y) / 2;
+          ctx.quadraticCurveTo(stablePoints[i].x + offsetX, stablePoints[i].y + offsetY, midX + offsetX, midY + offsetY);
+        }
+        const last = stablePoints[stablePoints.length - 1];
+        ctx.lineTo(last.x + offsetX, last.y + offsetY);
+        ctx.stroke();
+      };
 
-      ctx.beginPath();
-      ctx.moveTo(stablePoints[0].x, stablePoints[0].y);
-      for (let i = 1; i < stablePoints.length - 1; i++) {
-        const midX = (stablePoints[i].x + stablePoints[i + 1].x) / 2;
-        const midY = (stablePoints[i].y + stablePoints[i + 1].y) / 2;
-        ctx.quadraticCurveTo(stablePoints[i].x, stablePoints[i].y, midX, midY);
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (activeTool === 'spray') {
+        const spread = Math.max(5, strokeSize * 2.1);
+        const dotsPerPoint = Math.max(7, Math.min(26, Math.round(strokeSize * 1.1)));
+        stablePoints.forEach((point, index) => {
+          for (let dot = 0; dot < dotsPerPoint; dot++) {
+            const seed = (index + 1) * 92821 + (dot + 1) * 68917;
+            const randomA = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
+            const randomB = ((Math.sin(seed * 1.73) * 24634.6345) % 1 + 1) % 1;
+            const angle = randomA * Math.PI * 2;
+            const distance = Math.sqrt(randomB) * spread;
+            ctx.globalAlpha = opacity * (0.18 + randomA * 0.32);
+            ctx.beginPath();
+            ctx.arc(point.x + Math.cos(angle) * distance, point.y + Math.sin(angle) * distance, 0.55 + randomB * 1.15, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+      } else if (activeTool === 'crayon') {
+        ctx.globalAlpha = opacity * 0.78;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.05);
+        tracePath();
+        // Fine irregular pigment flecks create a wax-crayon paper texture.
+        const grainCount = Math.min(900, stablePoints.length * Math.max(4, Math.round(strokeSize * 0.8)));
+        for (let i = 0; i < grainCount; i++) {
+          const point = stablePoints[i % stablePoints.length];
+          const seed = (i + 1) * 127.1;
+          const a = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
+          const b = ((Math.sin(seed * 2.17) * 24634.6345) % 1 + 1) % 1;
+          ctx.globalAlpha = opacity * (0.12 + a * 0.22);
+          ctx.beginPath();
+          ctx.arc(point.x + (a - 0.5) * strokeSize * 1.7, point.y + (b - 0.5) * strokeSize * 1.7, 0.45 + a * 0.75, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (activeTool === 'coloredPencil') {
+        ctx.lineWidth = Math.max(1, strokeSize * 0.62);
+        ctx.globalAlpha = opacity * 0.32;
+        tracePath(-0.65, -0.45);
+        tracePath(0.35, 0.35);
+        ctx.globalAlpha = opacity * 0.48;
+        tracePath();
+      } else if (activeTool === 'charcoal') {
+        ctx.globalAlpha = opacity * 0.72;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.35);
+        ctx.shadowColor = color;
+        ctx.shadowBlur = Math.max(1, strokeSize * 0.32);
+        tracePath();
+        ctx.shadowBlur = 0;
+        const flecks = Math.min(500, stablePoints.length * 5);
+        for (let i = 0; i < flecks; i++) {
+          const point = stablePoints[i % stablePoints.length];
+          const seed = (i + 1) * 53.17;
+          const a = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
+          const b = ((Math.sin(seed * 1.9) * 24634.6345) % 1 + 1) % 1;
+          ctx.globalAlpha = opacity * 0.2;
+          ctx.beginPath();
+          ctx.arc(point.x + (a - 0.5) * strokeSize * 1.8, point.y + (b - 0.5) * strokeSize * 1.8, 0.6 + a, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (activeTool === 'softBrush') {
+        ctx.globalAlpha = opacity * 0.42;
+        ctx.lineWidth = Math.max(3, strokeSize * 1.65);
+        ctx.shadowColor = color;
+        ctx.shadowBlur = Math.max(4, strokeSize * 0.9);
+        tracePath();
+      } else if (activeTool === 'watercolor') {
+        ctx.globalAlpha = opacity * 0.2;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.55);
+        ctx.shadowColor = color;
+        ctx.shadowBlur = Math.max(1, strokeSize * 0.25);
+        tracePath(-0.5, 0.35);
+        ctx.globalAlpha = opacity * 0.3;
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.2);
+        tracePath(0.35, -0.25);
+      } else if (activeTool === 'paintBrush') {
+        ctx.globalAlpha = opacity;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.8);
+        tracePath();
+      } else {
+        const latestPressure = stablePoints[stablePoints.length - 1].pressure;
+        applyStrokeStyle(ctx, activeTool, latestPressure);
+        if (stablePoints.length === 1) {
+          ctx.beginPath();
+          ctx.arc(stablePoints[0].x, stablePoints[0].y, ctx.lineWidth / 2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          tracePath();
+        }
       }
-      const last = stablePoints[stablePoints.length - 1];
-      ctx.lineTo(last.x, last.y);
-      ctx.stroke();
       ctx.restore();
     };
 
