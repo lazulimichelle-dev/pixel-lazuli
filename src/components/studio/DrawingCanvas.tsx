@@ -10,6 +10,8 @@ export interface DrawingCanvasHandle {
   resetView: () => void;
   zoomBy: (factor: number) => void;
   getImageDataUrl: () => string;
+  startCleanRecording: () => boolean;
+  stopCleanRecording: () => Promise<Blob>;
 }
 
 interface DrawingCanvasProps {
@@ -86,6 +88,15 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const containerRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+    const cleanRecordingRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; rafId: number; chunks: BlobPart[]; resolve: ((blob: Blob) => void) | null } | null>(null);
+    useEffect(() => () => {
+      const active = cleanRecordingRef.current;
+      if (!active) return;
+      cancelAnimationFrame(active.rafId);
+      if (active.recorder.state !== 'inactive') active.recorder.stop();
+      active.stream.getTracks().forEach((track) => track.stop());
+      cleanRecordingRef.current = null;
+    }, []);
 
     // Viewport pan & zoom
     const [zoom, setZoom] = useState(1);
@@ -321,7 +332,6 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               context.fillStyle = backgroundColor;
               context.fillRect(0, 0, width, height);
             }
-            context.drawImage(source, 0, 0, width, height);
             images.forEach(({ item, image }) => {
               if (!image.complete || !image.naturalWidth) return;
               context.save();
@@ -333,6 +343,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               context.drawImage(image, -((item.pivotX ?? 0.5) * item.width), -((item.pivotY ?? 0.5) * item.height), item.width, item.height);
               context.restore();
             });
+            context.drawImage(source, 0, 0, width, height);
             const active = cleanRecordingRef.current;
             if (active) active.rafId = requestAnimationFrame(paint);
           };
