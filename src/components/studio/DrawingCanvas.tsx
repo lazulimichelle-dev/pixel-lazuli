@@ -52,7 +52,7 @@ interface Point {
 }
 
 type CleanRecordingSession =
-  | { mode: 'webcodecs'; rafId: number; frameId: string; encoder: VideoEncoder; finalize: () => Blob; startedAt: number; lastFrameAt: number; lastTimestamp: number; errorState: { error: Error | null } }
+  | { mode: 'webcodecs'; rafId: number; frameId: string; encoder: VideoEncoder; finalize: () => Blob; startedAt: number; lastFrameAt: number; lastTimestamp: number; lastKeyFrame: number; errorState: { error: Error | null } }
   | { mode: 'mediarecorder'; stream: MediaStream; rafId: number; frameId: string; recorder: MediaRecorder; chunks: BlobPart[] };
 
 const MAX_HISTORY = 30;
@@ -405,7 +405,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
                   const timestamp = Math.max(active.lastTimestamp + 1, Math.round((now - active.startedAt) * 1000));
                   const videoFrame = new VideoFrame(output, { timestamp, duration: 33_333 });
                   try {
-                    active.encoder.encode(videoFrame);
+                    const keyFrame = timestamp - active.lastKeyFrame >= 2_000_000;
+                    active.encoder.encode(videoFrame, { keyFrame });
+                    if (keyFrame) active.lastKeyFrame = timestamp;
                     active.lastFrameAt = now;
                     active.lastTimestamp = timestamp;
                   } catch (error) {
@@ -460,7 +462,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               cleanRecordingRef.current = {
                 mode: 'webcodecs', rafId: 0, frameId, encoder,
                 finalize: () => { muxer.finalize(); return new Blob([target.buffer], { type: 'video/mp4' }); },
-                startedAt: performance.now(), lastFrameAt: 0, lastTimestamp: -1, errorState: encoderErrorState,
+                startedAt: performance.now(), lastFrameAt: 0, lastTimestamp: -1, lastKeyFrame: 0, errorState: encoderErrorState,
               };
               // Ensure the initial image is encoded immediately, before the animation loop.
               const firstFrame = new VideoFrame(output, { timestamp: 0, duration: 33_333 });
@@ -469,6 +471,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               if (active?.mode === 'webcodecs') {
                 active.lastFrameAt = performance.now();
                 active.lastTimestamp = 0;
+                active.lastKeyFrame = 0;
                 active.rafId = requestAnimationFrame(paint);
               }
               return true;
