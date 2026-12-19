@@ -19,7 +19,14 @@ export type DrawingTool =
   | 'triangle'
   | 'eyedropper'
   | 'pan'
-  | 'rig';
+  | 'rig'
+  | 'spray'
+  | 'crayon'
+  | 'coloredPencil'
+  | 'charcoal'
+  | 'softBrush'
+  | 'watercolor'
+  | 'paintBrush';
 
 export interface CanvasLayerData {
   id: string;
