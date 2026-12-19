@@ -443,7 +443,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           if (active.recorder.state !== 'inactive') active.recorder.stop();
         }),
       }),
-      [width, height, frameImageDataUrl, sceneElements, backgroundColor, commitCurrentCanvas, emitHistoryFlags, pushHistory, fitCanvasToContainer, onZoomChange]
+      [frameId, width, height, frameImageDataUrl, sceneElements, backgroundColor, commitCurrentCanvas, emitHistoryFlags, pushHistory, fitCanvasToContainer, onZoomChange]
     );
 
     const clientToCanvasPoint = (clientX: number, clientY: number, pressure: number): Point => {
