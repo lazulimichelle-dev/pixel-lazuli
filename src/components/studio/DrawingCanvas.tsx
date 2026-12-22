@@ -51,9 +51,22 @@ interface Point {
   pressure: number;
 }
 
-type CleanRecordingSession =
-  | { mode: 'webcodecs'; rafId: number; frameId: string; encoder: VideoEncoder; finalize: () => Blob; startedAt: number; lastFrameAt: number; lastTimestamp: number; lastKeyFrame: number; errorState: { error: Error | null } }
-  | { mode: 'mediarecorder'; stream: MediaStream; rafId: number; frameId: string; recorder: MediaRecorder; chunks: BlobPart[] };
+interface CleanRecordingSnapshot {
+  dataUrl: string;
+  timestamp: number;
+}
+
+type CleanRecordingSession = {
+  mode: 'snapshots';
+  frameId: string;
+  startedAt: number;
+  snapshots: CleanRecordingSnapshot[];
+  captureSnapshot: () => void;
+  videoConfig: VideoEncoderConfig;
+  audioConfig: AudioEncoderConfig;
+  outputWidth: number;
+  outputHeight: number;
+};
 
 const MAX_HISTORY = 30;
 
@@ -97,15 +110,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const currentFrameIdRef = useRef(frameId);
     currentFrameIdRef.current = frameId;
     useEffect(() => () => {
-      const active = cleanRecordingRef.current;
-      if (!active) return;
-      cancelAnimationFrame(active.rafId);
-      if (active.mode === 'mediarecorder') {
-        if (active.recorder.state !== 'inactive') active.recorder.stop();
-        active.stream.getTracks().forEach((track) => track.stop());
-      } else if (active.encoder.state !== 'closed') {
-        active.encoder.close();
-      }
+      // Discard only the in-memory capture session if the editor unmounts.
+      // The finished Blob is owned by StudioWorkspace and remains downloadable.
       cleanRecordingRef.current = null;
     }, []);
 
@@ -262,6 +268,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       if (!canvas) return;
       const url = canvas.toDataURL('image/png');
       onFrameChange(url);
+      // Save a real process checkpoint after each committed edit (stroke, shape,
+      // fill, undo/redo, clear or import), not merely repeated copies of the last frame.
+      cleanRecordingRef.current?.captureSnapshot();
     }, [onFrameChange]);
 
     useImperativeHandle(
@@ -327,22 +336,56 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         },
         startCleanRecording: async () => {
           const source = canvasRef.current;
+          if (!source || loadedFrameKeyRef.current !== frameId || cleanRecordingRef.current) return false;
           if (
-            !source ||
-            loadedFrameKeyRef.current !== frameId ||
-            typeof MediaRecorder === 'undefined' ||
-            typeof source.captureStream !== 'function' ||
-            cleanRecordingRef.current
+            typeof VideoEncoder === 'undefined' ||
+            typeof AudioEncoder === 'undefined' ||
+            typeof VideoFrame === 'undefined' ||
+            typeof AudioData === 'undefined'
           ) return false;
 
-          const output = document.createElement('canvas');
-          output.width = width;
-          output.height = height;
-          const context = output.getContext('2d');
-          if (!context) return false;
+          const outputWidth = width + (width % 2);
+          const outputHeight = height + (height % 2);
 
-          // Wait for every current-frame element to decode before starting the recording.
-          // This avoids recording a partial first frame while imported layers are still loading.
+          // Probe both required codecs before telling the user that recording started.
+          let videoConfig: VideoEncoderConfig | null = null;
+          for (const codec of ['avc1.42E01E', 'avc1.42001f', 'avc1.4d001f']) {
+            try {
+              const candidate: VideoEncoderConfig = {
+                codec,
+                width: outputWidth,
+                height: outputHeight,
+                bitrate: Math.max(1_500_000, Math.min(6_000_000, outputWidth * outputHeight * 4)),
+                framerate: 30,
+                hardwareAcceleration: 'no-preference',
+                avc: { format: 'avc' },
+              };
+              const support = await VideoEncoder.isConfigSupported(candidate);
+              if (support.supported) {
+                videoConfig = support.config || candidate;
+                break;
+              }
+            } catch {
+              // Try the next H.264 profile.
+            }
+          }
+          if (!videoConfig) return false;
+
+          const audioCandidate: AudioEncoderConfig = {
+            codec: 'mp4a.40.2',
+            sampleRate: 48_000,
+            numberOfChannels: 1,
+            bitrate: 64_000,
+          };
+          let audioConfig: AudioEncoderConfig;
+          try {
+            const audioSupport = await AudioEncoder.isConfigSupported(audioCandidate);
+            if (!audioSupport.supported) return false;
+            audioConfig = audioSupport.config || audioCandidate;
+          } catch {
+            return false;
+          }
+
           const visibleElements = sceneElements.filter((item) => item.visible && item.imageDataUrl);
           let decodedImages: Array<{ item: SceneElement; image: HTMLImageElement }>;
           try {
@@ -353,25 +396,26 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             return false;
           }
 
-          // The user may have changed frames while image decoding was in progress.
           if (
             currentFrameIdRef.current !== frameId ||
             loadedFrameKeyRef.current !== frameId ||
             canvasRef.current !== source
           ) return false;
 
-          const paint = () => {
-            context.clearRect(0, 0, width, height);
+          const output = document.createElement('canvas');
+          output.width = outputWidth;
+          output.height = outputHeight;
+          const context = output.getContext('2d');
+          if (!context) return false;
+
+          const renderSnapshot = () => {
+            context.clearRect(0, 0, outputWidth, outputHeight);
             if (backgroundColor !== 'transparent') {
               context.fillStyle = backgroundColor;
-              context.fillRect(0, 0, width, height);
+              context.fillRect(0, 0, outputWidth, outputHeight);
             }
+            context.drawImage(source, 0, 0, outputWidth, outputHeight);
 
-            // The raster canvas is the current frame's editable drawing.
-            context.drawImage(source, 0, 0, width, height);
-
-            // Independent scene elements are rendered above the raster, matching the editor's visual stack.
-            // Use object-fit: contain geometry and the same pivot/rotation behavior as the on-screen layers.
             decodedImages.forEach(({ item, image }) => {
               const pivotX = item.pivotX ?? 0.5;
               const pivotY = item.pivotY ?? 0.5;
@@ -397,131 +441,152 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               context.restore();
             });
 
-            const active = cleanRecordingRef.current;
-            if (active && active.frameId === currentFrameIdRef.current) {
-              if (active.mode === 'webcodecs') {
-                const now = performance.now();
-                if (now - active.lastFrameAt >= 1000 / 30 && active.encoder.encodeQueueSize < 8) {
-                  const timestamp = Math.max(active.lastTimestamp + 1, Math.round((now - active.startedAt) * 1000));
-                  const videoFrame = new VideoFrame(output, { timestamp, duration: 33_333 });
-                  try {
-                    const keyFrame = timestamp - active.lastKeyFrame >= 2_000_000;
-                    active.encoder.encode(videoFrame, { keyFrame });
-                    if (keyFrame) active.lastKeyFrame = timestamp;
-                    active.lastFrameAt = now;
-                    active.lastTimestamp = timestamp;
-                  } catch (error) {
-                    active.errorState.error = error instanceof Error ? error : new Error('Falha ao codificar o quadro da gravação.');
-                  } finally {
-                    videoFrame.close();
-                  }
-                }
-              }
-              active.rafId = requestAnimationFrame(paint);
-            }
+            return output.toDataURL('image/png');
           };
 
-          let stream: MediaStream | null = null;
-          try {
-            paint();
+          const startedAt = performance.now();
+          const snapshots: CleanRecordingSnapshot[] = [];
+          const captureSnapshot = () => {
+            const active = cleanRecordingRef.current;
+            if (!active || active.frameId !== currentFrameIdRef.current) return;
+            const dataUrl = renderSnapshot();
+            const timestamp = Math.max(0, Math.round((performance.now() - startedAt) * 1000));
+            if (snapshots[snapshots.length - 1]?.dataUrl === dataUrl) return;
+            snapshots.push({ dataUrl, timestamp });
+          };
 
-            // Prefer a finalized, non-fragmented MP4 assembled by mp4-muxer.
-            // MediaRecorder MP4 is intentionally not used here because some mobile
-            // browsers expose fragmented MP4 metadata with an incorrect duration.
-            let h264Config: VideoEncoderConfig | null = null;
-            if (typeof VideoEncoder === 'function' && typeof VideoFrame === 'function' &&
-                typeof VideoEncoder.isConfigSupported === 'function') {
-              const candidates = ['avc1.42E01E', 'avc1.42001f', 'avc1.4d001f'];
-              for (const codec of candidates) {
-                try {
-                  const config: VideoEncoderConfig = {
-                    codec, width, height, bitrate: Math.max(1_500_000, Math.min(6_000_000, width * height * 4)),
-                    framerate: 30, hardwareAcceleration: 'no-preference', avc: { format: 'avc' },
-                  };
-                  const support = await VideoEncoder.isConfigSupported(config);
-                  if (support.supported) { h264Config = support.config || config; break; }
-                } catch {
-                  // Try the next H.264 profile supported by this browser.
-                }
-              }
-            }
-
-            if (h264Config) {
-              const target = new ArrayBufferTarget();
-              const muxer = new Muxer({
-                target,
-                video: { codec: 'avc', width, height },
-                fastStart: 'in-memory',
-              });
-              const encoderErrorState: { error: Error | null } = { error: null };
-              const encoder = new VideoEncoder({
-                output: (chunk, metadata) => muxer.addVideoChunk(chunk, metadata),
-                error: (error) => { encoderErrorState.error = error instanceof Error ? error : new Error('Falha ao codificar o vídeo MP4.'); },
-              });
-              encoder.configure(h264Config);
-              cleanRecordingRef.current = {
-                mode: 'webcodecs', rafId: 0, frameId, encoder,
-                finalize: () => { muxer.finalize(); return new Blob([target.buffer], { type: 'video/mp4' }); },
-                startedAt: performance.now(), lastFrameAt: 0, lastTimestamp: -1, lastKeyFrame: 0, errorState: encoderErrorState,
-              };
-              // Ensure the initial image is encoded immediately, before the animation loop.
-              const firstFrame = new VideoFrame(output, { timestamp: 0, duration: 33_333 });
-              try { encoder.encode(firstFrame); } finally { firstFrame.close(); }
-              const active = cleanRecordingRef.current;
-              if (active?.mode === 'webcodecs') {
-                active.lastFrameAt = performance.now();
-                active.lastTimestamp = 0;
-                active.lastKeyFrame = 0;
-                active.rafId = requestAnimationFrame(paint);
-              }
-              return true;
-            }
-
-            // Safe fallback: WebM only. Never label MediaRecorder's fragmented MP4 as a normal MP4.
-            if (typeof MediaRecorder === 'undefined') return false;
-            const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
-              .find((candidate) => MediaRecorder.isTypeSupported(candidate));
-            if (!mimeType) return false;
-            stream = output.captureStream(30);
-            const recorder = new MediaRecorder(stream, { mimeType });
-            const chunks: BlobPart[] = [];
-            recorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
-            recorder.start(250);
-            cleanRecordingRef.current = { mode: 'mediarecorder', stream, rafId: requestAnimationFrame(paint), chunks, recorder, frameId };
-            return true;
-          } catch {
-            stream?.getTracks().forEach((track) => track.stop());
-            cleanRecordingRef.current = null;
-            return false;
-          }
+          cleanRecordingRef.current = {
+            mode: 'snapshots',
+            frameId,
+            startedAt,
+            snapshots,
+            captureSnapshot,
+            videoConfig,
+            audioConfig,
+            outputWidth,
+            outputHeight,
+          };
+          // The first checkpoint is the exact canvas state at the moment recording starts.
+          captureSnapshot();
+          return snapshots.length > 0;
         },
         stopCleanRecording: async () => {
           const active = cleanRecordingRef.current;
-          if (!active) throw new Error('Nenhuma gravação está em andamento.');
-          cancelAnimationFrame(active.rafId);
+          if (!active || active.mode !== 'snapshots') {
+            throw new Error('Nenhuma gravação está em andamento.');
+          }
+
+          // Capture the last committed state before beginning finalization.
+          active.captureSnapshot();
+          const durationUs = Math.max(1_000_000, Math.round((performance.now() - active.startedAt) * 1000));
+          const frameDurationUs = 33_333;
+          const frameCount = Math.max(30, Math.ceil(durationUs / frameDurationUs));
+          const finalDurationUs = frameCount * frameDurationUs;
+          const target = new ArrayBufferTarget();
+          const muxer = new Muxer({
+            target,
+            video: {
+              codec: 'avc',
+              width: active.outputWidth,
+              height: active.outputHeight,
+              frameRate: 30,
+            },
+            audio: {
+              codec: 'aac',
+              numberOfChannels: 1,
+              sampleRate: 48_000,
+            },
+            fastStart: 'in-memory',
+            firstTimestampBehavior: 'strict',
+          });
+
+          let videoEncoder: VideoEncoder | null = null;
+          let audioEncoder: AudioEncoder | null = null;
+          const encoderErrorState: { error: Error | null } = { error: null };
+
           try {
-            if (active.mode === 'webcodecs') {
-              await active.encoder.flush();
-              if (active.errorState.error) throw active.errorState.error;
-              if (active.encoder.state !== 'closed') active.encoder.close();
-              const blob = active.finalize();
-              if (blob.size < 1024) throw new Error('O MP4 gerado ficou vazio.');
-              return blob;
-            }
-            const blob = await new Promise<Blob>((resolve, reject) => {
-              active.recorder.onstop = () => resolve(new Blob(active.chunks, { type: active.recorder.mimeType || 'video/webm' }));
-              active.recorder.onerror = () => reject(new Error('Não foi possível concluir a gravação WebM.'));
-              if (active.recorder.state !== 'inactive') active.recorder.stop();
-              else resolve(new Blob(active.chunks, { type: active.recorder.mimeType || 'video/webm' }));
+            const decodedSnapshots = await Promise.all(
+              active.snapshots.map(async (snapshot) => ({
+                timestamp: snapshot.timestamp,
+                image: await loadImage(snapshot.dataUrl),
+              }))
+            );
+            if (!decodedSnapshots.length) throw new Error('A gravação não contém quadros do processo.');
+
+            videoEncoder = new VideoEncoder({
+              output: (chunk, metadata) => muxer.addVideoChunk(chunk, metadata),
+              error: (error) => {
+                encoderErrorState.error = error instanceof Error ? error : new Error('Falha ao codificar o vídeo H.264.');
+              },
             });
-            if (blob.size < 1024) throw new Error('O vídeo gerado ficou vazio.');
+            audioEncoder = new AudioEncoder({
+              output: (chunk, metadata) => muxer.addAudioChunk(chunk, metadata),
+              error: (error) => {
+                encoderErrorState.error = error instanceof Error ? error : new Error('Falha ao codificar a faixa AAC silenciosa.');
+              },
+            });
+            videoEncoder.configure(active.videoConfig);
+            audioEncoder.configure(active.audioConfig);
+
+            let snapshotIndex = 0;
+            for (let index = 0; index < frameCount; index += 1) {
+              if (encoderErrorState.error) throw encoderErrorState.error;
+              const timestamp = index * frameDurationUs;
+              while (
+                snapshotIndex + 1 < decodedSnapshots.length &&
+                decodedSnapshots[snapshotIndex + 1].timestamp <= timestamp
+              ) snapshotIndex += 1;
+
+              const frame = new VideoFrame(decodedSnapshots[snapshotIndex].image, {
+                timestamp,
+                duration: frameDurationUs,
+              });
+              try {
+                videoEncoder.encode(frame, { keyFrame: index === 0 || index % 60 === 0 });
+              } finally {
+                frame.close();
+              }
+              while (videoEncoder.encodeQueueSize > 8) {
+                await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+                if (encoderErrorState.error) throw encoderErrorState.error;
+              }
+            }
+
+            // A silent AAC track is deliberately encoded alongside the video so
+            // mobile/social players receive a conventional MP4 with both tracks.
+            const totalAudioFrames = Math.ceil((finalDurationUs * 48_000) / 1_000_000);
+            for (let offset = 0; offset < totalAudioFrames; offset += 1_024) {
+              if (encoderErrorState.error) throw encoderErrorState.error;
+              const numberOfFrames = Math.min(1_024, totalAudioFrames - offset);
+              const silence = new Float32Array(numberOfFrames);
+              const audioData = new AudioData({
+                format: 'f32',
+                sampleRate: 48_000,
+                numberOfFrames,
+                numberOfChannels: 1,
+                timestamp: Math.round((offset / 48_000) * 1_000_000),
+                data: silence,
+              });
+              try {
+                audioEncoder.encode(audioData);
+              } finally {
+                audioData.close();
+              }
+              while (audioEncoder.encodeQueueSize > 8) {
+                await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+                if (encoderErrorState.error) throw encoderErrorState.error;
+              }
+            }
+
+            await Promise.all([videoEncoder.flush(), audioEncoder.flush()]);
+            if (encoderErrorState.error) throw encoderErrorState.error;
+            muxer.finalize();
+            const blob = new Blob([target.buffer], { type: 'video/mp4' });
+            if (blob.size < 1_024) throw new Error('O MP4 gerado ficou vazio.');
             return blob;
           } finally {
-            if (active.mode === 'webcodecs') {
-              if (active.encoder.state !== 'closed') active.encoder.close();
-            } else {
-              active.stream.getTracks().forEach((track) => track.stop());
-            }
+            if (videoEncoder && videoEncoder.state !== 'closed') videoEncoder.close();
+            if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close();
             cleanRecordingRef.current = null;
           }
         },
