@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pixel-lazuli-shell-v1';
+const CACHE_NAME = 'pixel-lazuli-shell-v2';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/icons/pixel-lazuli.svg', '/icons/pixel-lazuli-maskable.svg'];
 
 self.addEventListener('install', (event) => {
@@ -32,7 +32,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (/\.(?:js|css|svg|png|webp|woff2?)$/i.test(url.pathname) || url.pathname === '/manifest.webmanifest') {
+  // Always prefer fresh JS/CSS/manifest from network so updates take effect immediately;
+  // fall back to cache only when offline.
+  if (/\.(?:js|mjs|css|tsx?|json)$/i.test(url.pathname) || url.pathname === '/manifest.webmanifest') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  if (/\.(?:svg|png|webp|woff2?)$/i.test(url.pathname)) {
     event.respondWith(caches.match(request).then((cached) => cached || fetch(request).then((response) => {
       if (response.ok) {
         const copy = response.clone();

@@ -85,68 +85,125 @@ function getCandidateAvcCodecs(width: number, height: number): string[] {
   ];
 }
 
-export async function findBestH264EncoderConfig(
+const encoderConfigCache = new Map<string, Array<{ config: VideoEncoderConfig; width: number; height: number }>>();
+
+async function probeConfigWithTimeout(candidate: VideoEncoderConfig, timeoutMs = 1_500): Promise<VideoEncoderConfig | null> {
+  try {
+    const support = await Promise.race([
+      VideoEncoder.isConfigSupported(candidate),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), timeoutMs)),
+    ]);
+    if (support && support.supported) {
+      return support.config || candidate;
+    }
+  } catch {
+    // Driver rejected optional fields or timed out; continue probing.
+  }
+  return null;
+}
+
+export async function findCandidateH264EncoderConfigs(
   rawWidth: number,
   rawHeight: number,
   fps = MP4_FPS
-): Promise<{ config: VideoEncoderConfig; width: number; height: number } | null> {
+): Promise<Array<{ config: VideoEncoderConfig; width: number; height: number }>> {
   if (!hasWebCodecsH264() || typeof VideoEncoder.isConfigSupported !== 'function') {
-    return null;
+    return [];
   }
   const { width, height } = normalizeEvenDimensions(rawWidth, rawHeight);
+  const cacheKey = `${width}x${height}x${fps}`;
+  const cached = encoderConfigCache.get(cacheKey);
+  if (cached && cached.length > 0) return cached;
+
   const bitrate = Math.max(1_800_000, Math.min(5_500_000, Math.round(width * height * 3.5)));
   const codecs = getCandidateAvcCodecs(width, height);
-  const hwModes: HardwareAcceleration[] = ['prefer-hardware', 'no-preference', 'prefer-software'];
-  const colorSpaceOptions: Array<VideoColorSpaceInit | undefined> = [BT709_LIMITED_COLOR_SPACE, undefined];
+  const results: Array<{ config: VideoEncoderConfig; width: number; height: number }> = [];
+  const seenKeys = new Set<string>();
 
-  for (const hardwareAcceleration of hwModes) {
-    for (const colorSpace of colorSpaceOptions) {
+  const pushUnique = (config: VideoEncoderConfig) => {
+    const key = `${config.codec}|${config.hardwareAcceleration || 'auto'}|${config.bitrateMode || 'def'}|${config.latencyMode || 'def'}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    results.push({ config, width, height });
+  };
+
+  // Pass 1: Find fastest working config (no-preference first for widest Android/Desktop reliability).
+  const hwOrder: HardwareAcceleration[] = ['no-preference', 'prefer-hardware', 'prefer-software'];
+  for (const hardwareAcceleration of hwOrder) {
+    let foundForMode = false;
+    for (const codec of codecs) {
+      const candidate: VideoEncoderConfig = {
+        codec,
+        width,
+        height,
+        bitrate,
+        framerate: fps,
+        hardwareAcceleration,
+        latencyMode: 'realtime',
+        bitrateMode: 'variable',
+        avc: { format: 'avc' },
+      };
+      const ok = await probeConfigWithTimeout(candidate);
+      if (ok) {
+        pushUnique(ok);
+        foundForMode = true;
+        break;
+      }
+    }
+    if (!foundForMode) {
       for (const codec of codecs) {
-        const candidate: VideoEncoderConfig = {
+        const minimal: VideoEncoderConfig = {
           codec,
           width,
           height,
           bitrate,
           framerate: fps,
           hardwareAcceleration,
-          latencyMode: 'realtime',
-          bitrateMode: 'variable',
           avc: { format: 'avc' },
-          ...(colorSpace ? { colorSpace } : {}),
         };
-        try {
-          const support = await VideoEncoder.isConfigSupported(candidate);
-          if (support.supported) {
-            return { config: support.config || candidate, width, height };
-          }
-        } catch {
-          // Some drivers reject optional fields like colorSpace/bitrateMode; retry simpler config below.
+        const ok = await probeConfigWithTimeout(minimal);
+        if (ok) {
+          pushUnique(ok);
+          break;
         }
       }
     }
+    // Keep up to 2 distinct candidates (primary + fallback).
+    if (results.length >= 2) break;
   }
 
-  // Final minimal probe without optional fields for older Android hardware encoders
-  for (const codec of codecs) {
-    const minimal: VideoEncoderConfig = {
-      codec,
-      width,
-      height,
-      bitrate,
-      framerate: fps,
-      avc: { format: 'avc' },
-    };
-    try {
-      const support = await VideoEncoder.isConfigSupported(minimal);
-      if (support.supported) {
-        return { config: support.config || minimal, width, height };
+  // Final minimal fallback without optional fields for older Android WebViews
+  if (results.length === 0) {
+    for (const codec of codecs) {
+      const bare: VideoEncoderConfig = {
+        codec,
+        width,
+        height,
+        bitrate,
+        framerate: fps,
+        avc: { format: 'avc' },
+      };
+      const ok = await probeConfigWithTimeout(bare);
+      if (ok) {
+        pushUnique(ok);
+        break;
       }
-    } catch {
-      // Keep probing
     }
   }
 
-  return null;
+  if (results.length > 0) {
+    encoderConfigCache.set(cacheKey, results);
+  }
+  return results;
+}
+
+export async function findBestH264EncoderConfig(
+  rawWidth: number,
+  rawHeight: number,
+  fps = MP4_FPS
+): Promise<{ config: VideoEncoderConfig; width: number; height: number } | null> {
+  const candidates = await findCandidateH264EncoderConfigs(rawWidth, rawHeight, fps);
+  return candidates[0] || null;
 }
 
 export async function decodeBlobToImageSource(
@@ -154,28 +211,37 @@ export async function decodeBlobToImageSource(
 ): Promise<CanvasImageSource & { close?: () => void }> {
   if (typeof createImageBitmap === 'function') {
     try {
-      return await createImageBitmap(blob);
+      const bitmap = await withTimeout(
+        createImageBitmap(blob),
+        4_000,
+        'Tempo esgotado ao decodificar quadro.'
+      );
+      return bitmap;
     } catch {
-      // Fall back to HTMLImageElement if createImageBitmap fails for a specific MIME/size
+      // Fall back to HTMLImageElement if createImageBitmap fails or times out
     }
   }
   const objectUrl = URL.createObjectURL(blob);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = async () => {
-        if (typeof el.decode === 'function') {
-          try {
-            await el.decode();
-          } catch {
-            // Ready after onload on older WebViews
+    const img = await withTimeout(
+      new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = async () => {
+          if (typeof el.decode === 'function') {
+            try {
+              await el.decode();
+            } catch {
+              // Ready after onload on older WebViews
+            }
           }
-        }
-        resolve(el);
-      };
-      el.onerror = () => reject(new Error('Não foi possível decodificar um quadro salvo da gravação.'));
-      el.src = objectUrl;
-    });
+          resolve(el);
+        };
+        el.onerror = () => reject(new Error('Não foi possível decodificar um quadro salvo da gravação.'));
+        el.src = objectUrl;
+      }),
+      5_000,
+      'Tempo esgotado ao carregar imagem de quadro salvo.'
+    );
     return img;
   } finally {
     URL.revokeObjectURL(objectUrl);
@@ -376,43 +442,22 @@ function appendSilentAacTrack(muxer: Muxer<ArrayBufferTarget>, durationUs: numbe
   }
 }
 
-/**
- * Encodes a sequence of timestamped artwork snapshots into a standard,
- * non-fragmented, faststart MP4 (moov before mdat):
- *   - H.264 (AVC Baseline/Main/High), yuv420p limited range (BT.709 nclx, fullRange=false)
- *   - Even dimensions, constant 30 fps
- *   - AAC-LC 48 kHz mono silent track always present
- *   - Monotonic timestamps & exact mvhd/tkhd/mdhd duration even for 20+ minute recordings
- *   - Streaming single-snapshot decode to prevent Android OOM crashes
- */
-export async function encodeTimelineToStandardMp4(params: {
+async function runSingleEncodePass(params: {
   items: Mp4TimelineItem[];
   totalDurationMs: number;
-  width: number;
-  height: number;
+  videoConfig: VideoEncoderConfig;
+  outputWidth: number;
+  outputHeight: number;
   backgroundColor: string;
   onProgress?: (percent: number, message: string) => void;
 }): Promise<{ blob: Blob; durationSec: number; report: Mp4VerificationReport }> {
-  const { items, totalDurationMs, backgroundColor, onProgress } = params;
-  if (!items.length) {
-    throw new Error('A gravação não possui quadros salvos para gerar o vídeo.');
-  }
-
-  const encoderPick = await findBestH264EncoderConfig(params.width, params.height, MP4_FPS);
-  if (!encoderPick) {
-    throw new Error(
-      'Este navegador não disponibilizou codificação H.264 (MP4). Sua gravação continua salva localmente — abra no Chrome/Edge atualizado para finalizar em MP4.'
-    );
-  }
-
-  const { config: videoConfig, width: outputWidth, height: outputHeight } = encoderPick;
+  const { items, totalDurationMs, videoConfig, outputWidth, outputHeight, backgroundColor, onProgress } = params;
   const sortedItems = [...items].sort((a, b) => a.timestampMs - b.timestampMs);
   const lastItemTs = sortedItems[sortedItems.length - 1].timestampMs;
   const safeDurationMs = Math.max(1_000, Math.round(totalDurationMs), Math.round(lastItemTs));
   const totalFrames = Math.max(MP4_FPS, Math.ceil((safeDurationMs * MP4_FPS) / 1_000));
   const finalDurationUs = Math.round((totalFrames * 1_000_000) / MP4_FPS);
 
-  // Opaque RGB canvas guarantees crisp composition & clean yuv420p limited-range conversion
   const stageCanvas = document.createElement('canvas');
   stageCanvas.width = outputWidth;
   stageCanvas.height = outputHeight;
@@ -443,19 +488,29 @@ export async function encodeTimelineToStandardMp4(params: {
   });
 
   const errorState: { error: Error | null } = { error: null };
+  let firstRawVideoTsUs: number | null = null;
   let lastVideoChunkTsUs = -1;
+  let chunksReceived = 0;
   const nominalFrameDurationUs = Math.round(1_000_000 / MP4_FPS);
 
   const videoEncoder = new VideoEncoder({
     output: (chunk, metadata) => {
       try {
-        let monoTsUs = chunk.timestamp;
+        // Align first chunk timestamp strictly to 0 so mp4-muxer strict mode never throws
+        // even if a hardware H.264 encoder starts with a non-zero offset.
+        if (firstRawVideoTsUs === null) {
+          firstRawVideoTsUs = chunk.timestamp;
+        }
+        let monoTsUs =
+          lastVideoChunkTsUs < 0
+            ? 0
+            : Math.max(lastVideoChunkTsUs + 1, chunk.timestamp - firstRawVideoTsUs);
         if (lastVideoChunkTsUs >= 0 && monoTsUs <= lastVideoChunkTsUs) {
           monoTsUs = lastVideoChunkTsUs + nominalFrameDurationUs;
         }
         lastVideoChunkTsUs = monoTsUs;
+        chunksReceived += 1;
 
-        // Always tag colorSpace as BT.709 limited range (fullRange: false) so `colr` is valid
         const safeMeta: EncodedVideoChunkMetadata | undefined = metadata
           ? {
               ...metadata,
@@ -498,19 +553,26 @@ export async function encodeTimelineToStandardMp4(params: {
   };
 
   try {
-    onProgress?.(2, 'Iniciando codificador MP4 (H.264 + AAC)...');
+    onProgress?.(5, 'Iniciando codificador MP4 (H.264 + AAC)...');
     videoEncoder.configure(videoConfig);
+    if (videoEncoder.state !== 'configured') {
+      throw new Error('O codificador H.264 não pôde ser configurado neste dispositivo.');
+    }
 
     let snapshotIdx = 0;
     await paintSnapshotAt(0);
 
-    let lastYieldAt = Date.now();
+    const encodeStartedAt = Date.now();
+    let lastYieldAt = encodeStartedAt;
     let lastReportedPct = -1;
 
     for (let frameIdx = 0; frameIdx < totalFrames; frameIdx += 1) {
       if (errorState.error) throw errorState.error;
       if (videoEncoder.state !== 'configured') {
-        throw new Error('O codificador de vídeo encerrou antes de concluir. Tente novamente.');
+        throw new Error('O codificador de vídeo encerrou antes de concluir.');
+      }
+      if (chunksReceived === 0 && frameIdx > 20 && Date.now() - encodeStartedAt > 6_000) {
+        throw new Error('O codificador de vídeo não emitiu quadros a tempo.');
       }
 
       const timestampUs = Math.round((frameIdx * 1_000_000) / MP4_FPS);
@@ -540,10 +602,10 @@ export async function encodeTimelineToStandardMp4(params: {
       }
 
       if (videoEncoder.encodeQueueSize > 8) {
-        await waitForVideoEncoderDrain(videoEncoder, 4, 25_000, errorState);
+        await waitForVideoEncoderDrain(videoEncoder, 4, 12_000, errorState);
       }
 
-      const pct = Math.min(92, Math.round((frameIdx / totalFrames) * 90) + 2);
+      const pct = Math.min(92, Math.round((frameIdx / totalFrames) * 87) + 5);
       const now = Date.now();
       if (pct !== lastReportedPct && now - lastYieldAt >= 120) {
         lastReportedPct = pct;
@@ -556,10 +618,13 @@ export async function encodeTimelineToStandardMp4(params: {
     onProgress?.(94, 'Aguardando encerramento dos quadros de vídeo...');
     await withTimeout(
       videoEncoder.flush(),
-      30_000,
+      20_000,
       'A finalização do vídeo demorou demais. Sua gravação continua salva para tentar novamente.'
     );
     if (errorState.error) throw errorState.error;
+    if (chunksReceived === 0) {
+      throw new Error('O codificador não gerou quadros de vídeo H.264.');
+    }
 
     onProgress?.(96, 'Adicionando faixa de áudio AAC...');
     appendSilentAacTrack(muxer, finalDurationUs);
@@ -605,4 +670,58 @@ export async function encodeTimelineToStandardMp4(params: {
       // ignore close errors
     }
   }
+}
+
+/**
+ * Encodes a sequence of timestamped artwork snapshots into a standard,
+ * non-fragmented, faststart MP4 (moov before mdat):
+ *   - H.264 (AVC Baseline/Main/High), yuv420p limited range (BT.709 nclx, fullRange=false)
+ *   - Even dimensions, constant 30 fps
+ *   - AAC-LC 48 kHz mono silent track always present
+ *   - Monotonic timestamps & exact mvhd/tkhd/mdhd duration even for 20+ minute recordings
+ *   - Streaming single-snapshot decode to prevent Android OOM crashes
+ *   - Automatic fallback to secondary H.264 config if the primary encoder stalls or fails
+ */
+export async function encodeTimelineToStandardMp4(params: {
+  items: Mp4TimelineItem[];
+  totalDurationMs: number;
+  width: number;
+  height: number;
+  backgroundColor: string;
+  onProgress?: (percent: number, message: string) => void;
+}): Promise<{ blob: Blob; durationSec: number; report: Mp4VerificationReport }> {
+  const { items, totalDurationMs, backgroundColor, onProgress } = params;
+  if (!items.length) {
+    throw new Error('A gravação não possui quadros salvos para gerar o vídeo.');
+  }
+
+  const candidates = await findCandidateH264EncoderConfigs(params.width, params.height, MP4_FPS);
+  if (!candidates.length) {
+    throw new Error(
+      'Este navegador não disponibilizou codificação H.264 (MP4). Sua gravação continua salva localmente — abra no Chrome/Edge atualizado para finalizar em MP4.'
+    );
+  }
+
+  let lastError: Error | null = null;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const pick = candidates[i];
+    if (i > 0) {
+      onProgress?.(5, 'Tentando codificador alternativo compatível...');
+    }
+    try {
+      return await runSingleEncodePass({
+        items,
+        totalDurationMs,
+        videoConfig: pick.config,
+        outputWidth: pick.width,
+        outputHeight: pick.height,
+        backgroundColor,
+        onProgress,
+      });
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error('Falha ao gerar o vídeo MP4.');
+    }
+  }
+
+  throw lastError || new Error('Falha ao gerar o vídeo MP4. Sua gravação continua salva.');
 }

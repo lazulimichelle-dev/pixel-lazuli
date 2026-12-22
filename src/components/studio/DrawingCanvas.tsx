@@ -88,10 +88,31 @@ interface ActiveCaptureController {
 function encodeCanvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   const tryFormat = (type: string, quality?: number) =>
     new Promise<Blob | null>((resolve) => {
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      }, 3_000);
       try {
-        canvas.toBlob((blob) => resolve(blob), type, quality);
+        canvas.toBlob(
+          (blob) => {
+            if (!settled) {
+              settled = true;
+              window.clearTimeout(timer);
+              resolve(blob);
+            }
+          },
+          type,
+          quality
+        );
       } catch {
-        resolve(null);
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(null);
+        }
       }
     });
 
@@ -494,7 +515,12 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               return cached;
             }
             try {
-              const img = await loadImage(dataUrl);
+              const img = await Promise.race([
+                loadImage(dataUrl),
+                new Promise<HTMLImageElement>((_resolve, reject) =>
+                  window.setTimeout(() => reject(new Error('timeout')), 4_000)
+                ),
+              ]);
               if (cache.size > 48) {
                 const oldestKey = cache.keys().next().value;
                 if (oldestKey) cache.delete(oldestKey);
@@ -679,30 +705,29 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             },
 
             stopAndFlush: async () => {
-              // Capture final state BEFORE stopping intervals or marking disposed.
               if (controller.visibleStartAt !== null) {
                 controller.accumulatedMs += Math.max(0, Date.now() - controller.visibleStartAt);
                 controller.visibleStartAt = null;
               }
               const finalElapsedMs = controller.getElapsedMs();
 
-              // Wait briefly for any in-flight capture so the final forced capture actually executes.
-              const waitDeadline = Date.now() + 8_000;
+              // Wait briefly for any in-flight capture so the final forced capture can run.
+              const waitDeadline = Date.now() + 2_500;
               while (controller.capturing && Date.now() < waitDeadline) {
                 await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
               }
-              if (!controller.disposed) {
-                await controller.capture(true);
-              }
-              const postWaitDeadline = Date.now() + 8_000;
-              while (controller.capturing && Date.now() < postWaitDeadline) {
-                await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
+              if (!controller.disposed && !controller.capturing) {
+                try {
+                  await waitWithTimeout(controller.capture(true), 4_000);
+                } catch {
+                  // Continue finalizing with all already-saved snapshots.
+                }
               }
 
               controller.detachOnly();
 
               try {
-                await waitWithTimeout(controller.writeQueue, 15_000);
+                await waitWithTimeout(controller.writeQueue, 5_000);
               } catch (err) {
                 onRecordingErrorRef.current?.(
                   err instanceof Error ? err.message : 'Tempo esgotado ao salvar os quadros finais.'
@@ -710,10 +735,17 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               }
 
               const safeElapsed = Math.max(finalElapsedMs, controller.lastTimestampMs);
-              await updateRecordingSession(controller.sessionId, {
-                elapsedMs: safeElapsed,
-                snapshotCount: controller.savedCount,
-              }).catch(() => {});
+              try {
+                await waitWithTimeout(
+                  updateRecordingSession(controller.sessionId, {
+                    elapsedMs: safeElapsed,
+                    snapshotCount: controller.savedCount,
+                  }).then(() => {}),
+                  3_000
+                );
+              } catch {
+                // Non-fatal: finalize proceeds using already persisted snapshots.
+              }
 
               return { elapsedMs: safeElapsed, snapshotCount: controller.savedCount };
             },

@@ -4,9 +4,14 @@ import './index.css';
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((error) => {
-      console.error('Não foi possível ativar o modo instalável:', error);
-    });
+    navigator.serviceWorker
+      .register('/sw.js', { updateViaCache: 'none' })
+      .then((registration) => {
+        void registration.update().catch(() => {});
+      })
+      .catch((error) => {
+        console.error('Não foi possível ativar o modo instalável:', error);
+      });
   });
 }
 

@@ -1249,6 +1249,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       setRecordingPhase('finalizing');
       setRecordingError(null);
       setRecordingProgress({ percent: 1, message: 'Salvando o último quadro da gravação...' });
+      // Allow the browser to paint the progress indicator immediately on tap.
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
 
       try {
         let flushedStats: { elapsedMs: number; snapshotCount: number } | null = null;
@@ -2076,7 +2078,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           <div className="px-2 sm:px-4 py-2 border-b border-rose-500/30 bg-rose-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-rose-100 min-w-0">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-              <span className="truncate">{recordingError}</span>
+              <span className="break-words">{recordingError}</span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -2091,6 +2093,37 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 type="button"
                 onClick={() => setConfirmDiscardAction('discard-current')}
                 className="min-h-[36px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+              >
+                Descartar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Ready-to-Download MP4 Banner (always visible across mobile & desktop) */}
+        {recordingPhase === 'ready' && cleanRecordingUrl && (
+          <div className="px-2 sm:px-4 py-2 border-b border-emerald-500/40 bg-emerald-500/15 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-emerald-100 min-w-0">
+              <Download className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="font-semibold">
+                Gravação MP4 pronta
+                {readyDurationSec ? ` (${formatRecordingDuration(readyDurationSec * 1000)})` : ''}!
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <a
+                href={cleanRecordingUrl}
+                download={cleanRecordingFilename || `${sanitizeFilename(draft.title)}-processo.mp4`}
+                className="min-h-[38px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>Baixar gravação</span>
+              </a>
+              <button
+                type="button"
+                aria-label="Fechar e descartar gravação"
+                onClick={() => setConfirmDiscardAction('discard-current')}
+                className="min-h-[38px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
               >
                 Descartar
               </button>
@@ -2130,7 +2163,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               <span className="hidden sm:inline">Onion Skin</span>
             </button>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               {recordingPhase === 'recording' ? (
                 <button
                   type="button"

@@ -252,11 +252,13 @@ export async function listRecordingSnapshotHeaders(
 ): Promise<Array<{ id: string; seq: number; timestampMs: number; sizeBytes: number }>> {
   const db = await openRecordingDb();
   return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error('Tempo esgotado ao ler os quadros salvos no armazenamento local.'));
+    }, 15_000);
     const tx = db.transaction(STORE_SNAPSHOTS, 'readonly');
-    const idx = tx.objectStore(STORE_SNAPSHOTS).index('sessionSeq');
-    const range = IDBKeyRange.bound([sessionId, 0], [sessionId, Number.MAX_SAFE_INTEGER]);
+    const idx = tx.objectStore(STORE_SNAPSHOTS).index('sessionId');
     const headers: Array<{ id: string; seq: number; timestampMs: number; sizeBytes: number }> = [];
-    const req = idx.openCursor(range);
+    const req = idx.openCursor(IDBKeyRange.only(sessionId));
     req.onsuccess = () => {
       const cursor = req.result;
       if (!cursor) return;
@@ -269,18 +271,42 @@ export async function listRecordingSnapshotHeaders(
       });
       cursor.continue();
     };
-    tx.oncomplete = () => resolve(headers);
-    tx.onerror = () => reject(tx.error || new Error('Falha ao listar quadros da gravação.'));
+    tx.oncomplete = () => {
+      window.clearTimeout(timer);
+      headers.sort((a, b) => a.seq - b.seq);
+      resolve(headers);
+    };
+    tx.onerror = () => {
+      window.clearTimeout(timer);
+      reject(tx.error || new Error('Falha ao listar quadros da gravação.'));
+    };
+    tx.onabort = () => {
+      window.clearTimeout(timer);
+      reject(tx.error || new Error('Leitura dos quadros foi interrompida.'));
+    };
   });
 }
 
 export async function getRecordingSnapshotBlob(snapshotId: string): Promise<RecordingSnapshot | null> {
   const db = await openRecordingDb();
   return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error('Tempo esgotado ao carregar um quadro salvo da gravação.'));
+    }, 10_000);
     const tx = db.transaction(STORE_SNAPSHOTS, 'readonly');
     const req = tx.objectStore(STORE_SNAPSHOTS).get(snapshotId);
-    req.onsuccess = () => resolve((req.result as RecordingSnapshot) || null);
-    req.onerror = () => reject(req.error || new Error('Falha ao carregar quadro da gravação.'));
+    req.onsuccess = () => {
+      window.clearTimeout(timer);
+      resolve((req.result as RecordingSnapshot) || null);
+    };
+    req.onerror = () => {
+      window.clearTimeout(timer);
+      reject(req.error || new Error('Falha ao carregar quadro da gravação.'));
+    };
+    tx.onabort = () => {
+      window.clearTimeout(timer);
+      reject(tx.error || new Error('Carregamento do quadro foi interrompido.'));
+    };
   });
 }
 
