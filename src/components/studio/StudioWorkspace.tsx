@@ -991,17 +991,26 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   };
 
   const startCleanRecording = async () => {
+    // A finished recording stays available until the user explicitly agrees
+    // to replace it with a new take.
+    if (
+      cleanRecordingUrl &&
+      !window.confirm('Já existe uma gravação pronta para baixar. Iniciar outra gravação vai substituir essa gravação anterior. Deseja continuar?')
+    ) return;
+
     setIsPlaying(false);
     try {
       const started = await canvasHandleRef.current?.startCleanRecording();
       if (!started) {
-        showToast('O quadro ainda está sendo carregado ou a gravação não está disponível. Aguarde um instante e tente novamente.');
+        showToast('Este navegador não disponibilizou H.264 e AAC para gerar o MP4. A gravação anterior foi preservada.');
         return;
       }
+      if (cleanRecordingUrl) URL.revokeObjectURL(cleanRecordingUrl);
+      setCleanRecordingUrl(null);
       setCleanRecordingActive(true);
-      showToast('Gravação limpa iniciada. O desenho fantasma não será gravado.');
+      showToast('Gravação do processo iniciada. Cada edição concluída será guardada.');
     } catch {
-      showToast('Não foi possível iniciar a gravação limpa. Tente novamente.');
+      showToast('Não foi possível iniciar a gravação. A gravação anterior foi preservada.');
     }
   };
 
