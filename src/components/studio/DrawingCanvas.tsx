@@ -479,9 +479,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           // Capture the last committed state before beginning finalization.
           active.captureSnapshot();
           const durationUs = Math.max(1_000_000, Math.round((performance.now() - active.startedAt) * 1000));
-          const frameDurationUs = 33_333;
-          const frameCount = Math.max(30, Math.ceil(durationUs / frameDurationUs));
-          const finalDurationUs = frameCount * frameDurationUs;
+          const frameDurationUs = Math.round(1_000_000 / 30);
+          const frameCount = Math.max(30, Math.ceil((durationUs * 30) / 1_000_000));
+          const finalDurationUs = Math.round((frameCount * 1_000_000) / 30);
           const target = new ArrayBufferTarget();
           const muxer = new Muxer({
             target,
@@ -531,7 +531,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             let snapshotIndex = 0;
             for (let index = 0; index < frameCount; index += 1) {
               if (encoderErrorState.error) throw encoderErrorState.error;
-              const timestamp = index * frameDurationUs;
+              const timestamp = Math.round((index * 1_000_000) / 30);
               while (
                 snapshotIndex + 1 < decodedSnapshots.length &&
                 decodedSnapshots[snapshotIndex + 1].timestamp <= timestamp
