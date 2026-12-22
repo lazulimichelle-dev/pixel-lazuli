@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { DrawingTool, SceneElement } from '../../types/studio';
-import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { floodFillImageData, loadImage, rgbToHex } from '../../utils/canvasHelpers';
+import {
+  appendRecordingSnapshot,
+  RecordingSession,
+  updateRecordingSession,
+} from '../../services/storage/recordingStore';
+import { normalizeEvenDimensions } from '../../utils/mp4Builder';
 
 export interface DrawingCanvasHandle {
   undo: () => void;
@@ -11,8 +16,9 @@ export interface DrawingCanvasHandle {
   resetView: () => void;
   zoomBy: (factor: number) => void;
   getImageDataUrl: () => string;
-  startCleanRecording: () => Promise<boolean>;
-  stopCleanRecording: () => Promise<Blob>;
+  startCleanRecording: (session: RecordingSession, resume?: boolean) => Promise<boolean>;
+  pauseCleanRecording: () => Promise<{ elapsedMs: number; snapshotCount: number } | null>;
+  getRecordingStats: () => { active: boolean; elapsedMs: number; snapshotCount: number };
 }
 
 interface DrawingCanvasProps {
@@ -43,6 +49,8 @@ interface DrawingCanvasProps {
   onPickColor: (hex: string) => void;
   onHistoryStateChange: (canUndo: boolean, canRedo: boolean) => void;
   onZoomChange: (zoomPercent: number) => void;
+  onRecordingStatsChange?: (stats: { elapsedMs: number; snapshotCount: number }) => void;
+  onRecordingError?: (message: string) => void;
 }
 
 interface Point {
@@ -51,22 +59,101 @@ interface Point {
   pressure: number;
 }
 
-interface CleanRecordingSnapshot {
-  dataUrl: string;
-  timestamp: number;
-}
-
-type CleanRecordingSession = {
-  mode: 'snapshots';
-  frameId: string;
-  startedAt: number;
-  snapshots: CleanRecordingSnapshot[];
-  captureSnapshot: () => void;
-  videoConfig: VideoEncoderConfig;
-  audioConfig: AudioEncoderConfig;
+interface ActiveCaptureController {
+  sessionId: string;
   outputWidth: number;
   outputHeight: number;
-};
+  accumulatedMs: number;
+  visibleStartAt: number | null;
+  lastTimestampMs: number;
+  nextSeq: number;
+  savedCount: number;
+  lastSignature: string | null;
+  lastLayerSignature: string | null;
+  lastSourceHash: string | null;
+  capturing: boolean;
+  pendingCapture: boolean;
+  pendingForce: boolean;
+  writeQueue: Promise<void>;
+  strokeIntervalId: number | null;
+  compositionIntervalId: number | null;
+  layerDebounceId: number | null;
+  disposed: boolean;
+  getElapsedMs: () => number;
+  capture: (force?: boolean) => Promise<void>;
+  stopAndFlush: () => Promise<{ elapsedMs: number; snapshotCount: number }>;
+  detachOnly: () => void;
+}
+
+function encodeCanvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  const tryFormat = (type: string, quality?: number) =>
+    new Promise<Blob | null>((resolve) => {
+      try {
+        canvas.toBlob((blob) => resolve(blob), type, quality);
+      } catch {
+        resolve(null);
+      }
+    });
+
+  return (async () => {
+    const webp = await tryFormat('image/webp', 0.88);
+    if (webp && webp.size > 0) return webp;
+    const jpeg = await tryFormat('image/jpeg', 0.9);
+    if (jpeg && jpeg.size > 0) return jpeg;
+    const png = await tryFormat('image/png');
+    if (png && png.size > 0) return png;
+    throw new Error('Não foi possível capturar a imagem do quadro.');
+  })();
+}
+
+function hashCanvasSample(canvas: HTMLCanvasElement, sampleCtx: CanvasRenderingContext2D): string {
+  const sampleW = sampleCtx.canvas.width;
+  const sampleH = sampleCtx.canvas.height;
+  sampleCtx.clearRect(0, 0, sampleW, sampleH);
+  sampleCtx.drawImage(canvas, 0, 0, sampleW, sampleH);
+  const data = sampleCtx.getImageData(0, 0, sampleW, sampleH).data;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < data.length; i += 4) {
+    const v = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+    h1 ^= v;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= data[i + 3] ^ i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
+}
+
+function buildLayerSignature(elements: SceneElement[], bg: string, fId: string): string {
+  const parts = elements
+    .filter((item) => item.visible && item.imageDataUrl)
+    .map(
+      (item) =>
+        `${item.id}:${Math.round(item.x)}:${Math.round(item.y)}:${Math.round(item.width)}:${Math.round(
+          item.height
+        )}:${Math.round(item.rotation || 0)}:${Math.round((item.opacity ?? 1) * 100)}:${
+          item.imageDataUrl.length
+        }:${item.imageDataUrl.slice(-16)}`
+    );
+  return `${fId}|${bg}|${parts.join(';')}`;
+}
+
+async function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
+  let timerId: number | undefined;
+  try {
+    await Promise.race([
+      promise,
+      new Promise<void>((_resolve, reject) => {
+        timerId = window.setTimeout(
+          () => reject(new Error('O salvamento dos quadros da gravação demorou demais.')),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timerId !== undefined) window.clearTimeout(timerId);
+  }
+}
 
 const MAX_HISTORY = 30;
 
@@ -100,19 +187,48 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       onPickColor,
       onHistoryStateChange,
       onZoomChange,
+      onRecordingStatsChange,
+      onRecordingError,
     },
     ref
   ) {
     const containerRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
-    const cleanRecordingRef = useRef<CleanRecordingSession | null>(null);
+    const cleanRecordingRef = useRef<ActiveCaptureController | null>(null);
+    const elementImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
     const currentFrameIdRef = useRef(frameId);
+    const sceneElementsRef = useRef<SceneElement[]>(sceneElements);
+    const backgroundColorRef = useRef(backgroundColor);
+    const widthRef = useRef(width);
+    const heightRef = useRef(height);
+    const onRecordingStatsChangeRef = useRef(onRecordingStatsChange);
+    const onRecordingErrorRef = useRef(onRecordingError);
+
     currentFrameIdRef.current = frameId;
-    useEffect(() => () => {
-      // Discard only the in-memory capture session if the editor unmounts.
-      // The finished Blob is owned by StudioWorkspace and remains downloadable.
-      cleanRecordingRef.current = null;
+    sceneElementsRef.current = sceneElements;
+    backgroundColorRef.current = backgroundColor;
+    widthRef.current = width;
+    heightRef.current = height;
+    onRecordingStatsChangeRef.current = onRecordingStatsChange;
+    onRecordingErrorRef.current = onRecordingError;
+
+    useEffect(() => {
+      return () => {
+        // Never discard the IndexedDB recording session on unmount; only detach timers
+        // and try to persist one final elapsed checkpoint for recovery.
+        const active = cleanRecordingRef.current;
+        if (active) {
+          void active.capture(true).finally(() => {
+            void updateRecordingSession(active.sessionId, {
+              elapsedMs: active.getElapsedMs(),
+              snapshotCount: active.savedCount,
+            }).catch(() => {});
+          });
+          active.detachOnly();
+          cleanRecordingRef.current = null;
+        }
+      };
     }, []);
 
     // Viewport pan & zoom
@@ -270,8 +386,19 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       onFrameChange(url);
       // Save a real process checkpoint after each committed edit (stroke, shape,
       // fill, undo/redo, clear or import), not merely repeated copies of the last frame.
-      cleanRecordingRef.current?.captureSnapshot();
+      void cleanRecordingRef.current?.capture(true);
     }, [onFrameChange]);
+
+    // Keep capturing when frames, background, or layers change while recording.
+    useEffect(() => {
+      const active = cleanRecordingRef.current;
+      if (!active || active.disposed) return;
+      if (active.layerDebounceId !== null) window.clearTimeout(active.layerDebounceId);
+      active.layerDebounceId = window.setTimeout(() => {
+        active.layerDebounceId = null;
+        void active.capture(false);
+      }, 280);
+    }, [frameId, sceneElements, backgroundColor]);
 
     useImperativeHandle(
       ref,
@@ -334,264 +461,340 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const canvas = canvasRef.current;
           return canvas ? canvas.toDataURL('image/png') : frameImageDataUrl;
         },
-        startCleanRecording: async () => {
+        startCleanRecording: async (session: RecordingSession, resume = false) => {
           const source = canvasRef.current;
-          if (!source || loadedFrameKeyRef.current !== frameId || cleanRecordingRef.current) return false;
-          if (
-            typeof VideoEncoder === 'undefined' ||
-            typeof AudioEncoder === 'undefined' ||
-            typeof VideoFrame === 'undefined' ||
-            typeof AudioData === 'undefined'
-          ) return false;
-
-          const outputWidth = width + (width % 2);
-          const outputHeight = height + (height % 2);
-
-          // Probe both required codecs before telling the user that recording started.
-          let videoConfig: VideoEncoderConfig | null = null;
-          for (const codec of ['avc1.42E01E', 'avc1.42001f', 'avc1.4d001f']) {
-            try {
-              const candidate: VideoEncoderConfig = {
-                codec,
-                width: outputWidth,
-                height: outputHeight,
-                bitrate: Math.max(1_500_000, Math.min(6_000_000, outputWidth * outputHeight * 4)),
-                framerate: 30,
-                hardwareAcceleration: 'no-preference',
-                avc: { format: 'avc' },
-              };
-              const support = await VideoEncoder.isConfigSupported(candidate);
-              if (support.supported) {
-                videoConfig = support.config || candidate;
-                break;
-              }
-            } catch {
-              // Try the next H.264 profile.
-            }
-          }
-          if (!videoConfig) return false;
-
-          const audioCandidate: AudioEncoderConfig = {
-            codec: 'mp4a.40.2',
-            sampleRate: 48_000,
-            numberOfChannels: 1,
-            bitrate: 64_000,
-          };
-          let audioConfig: AudioEncoderConfig;
-          try {
-            const audioSupport = await AudioEncoder.isConfigSupported(audioCandidate);
-            if (!audioSupport.supported) return false;
-            audioConfig = audioSupport.config || audioCandidate;
-          } catch {
-            return false;
+          if (!source) return false;
+          if (cleanRecordingRef.current) {
+            await cleanRecordingRef.current.stopAndFlush();
+            cleanRecordingRef.current = null;
           }
 
-          const visibleElements = sceneElements.filter((item) => item.visible && item.imageDataUrl);
-          let decodedImages: Array<{ item: SceneElement; image: HTMLImageElement }>;
-          try {
-            decodedImages = await Promise.all(
-              visibleElements.map(async (item) => ({ item, image: await loadImage(item.imageDataUrl) }))
-            );
-          } catch {
-            return false;
-          }
-
-          if (
-            currentFrameIdRef.current !== frameId ||
-            loadedFrameKeyRef.current !== frameId ||
-            canvasRef.current !== source
-          ) return false;
+          const { width: outputWidth, height: outputHeight } = normalizeEvenDimensions(
+            session.width || widthRef.current,
+            session.height || heightRef.current
+          );
 
           const output = document.createElement('canvas');
           output.width = outputWidth;
           output.height = outputHeight;
-          const context = output.getContext('2d');
+          const context = output.getContext('2d', { alpha: false });
           if (!context) return false;
+          context.imageSmoothingEnabled = true;
+          context.imageSmoothingQuality = 'high';
 
-          const renderSnapshot = () => {
-            context.clearRect(0, 0, outputWidth, outputHeight);
-            if (backgroundColor !== 'transparent') {
-              context.fillStyle = backgroundColor;
-              context.fillRect(0, 0, outputWidth, outputHeight);
+          const sampleCanvas = document.createElement('canvas');
+          sampleCanvas.width = 48;
+          sampleCanvas.height = 48;
+          const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+          const getCachedElementImage = async (dataUrl: string): Promise<HTMLImageElement | null> => {
+            const cache = elementImageCacheRef.current;
+            const cached = cache.get(dataUrl);
+            if (cached && cached.complete && cached.naturalWidth > 0) {
+              return cached;
             }
-            context.drawImage(source, 0, 0, outputWidth, outputHeight);
-
-            decodedImages.forEach(({ item, image }) => {
-              const pivotX = item.pivotX ?? 0.5;
-              const pivotY = item.pivotY ?? 0.5;
-              const naturalWidth = image.naturalWidth || image.width || item.width;
-              const naturalHeight = image.naturalHeight || image.height || item.height;
-              const containScale = Math.min(item.width / naturalWidth, item.height / naturalHeight);
-              const drawWidth = naturalWidth * containScale;
-              const drawHeight = naturalHeight * containScale;
-              const offsetX = (item.width - drawWidth) / 2;
-              const offsetY = (item.height - drawHeight) / 2;
-
-              context.save();
-              context.globalAlpha = Math.max(0, Math.min(1, item.opacity ?? 1));
-              context.translate(item.x + pivotX * item.width, item.y + pivotY * item.height);
-              context.rotate(((item.rotation || 0) * Math.PI) / 180);
-              context.drawImage(
-                image,
-                -pivotX * item.width + offsetX,
-                -pivotY * item.height + offsetY,
-                drawWidth,
-                drawHeight
-              );
-              context.restore();
-            });
-
-            return output.toDataURL('image/png');
+            try {
+              const img = await loadImage(dataUrl);
+              if (cache.size > 48) {
+                const oldestKey = cache.keys().next().value;
+                if (oldestKey) cache.delete(oldestKey);
+              }
+              cache.set(dataUrl, img);
+              return img;
+            } catch {
+              return null;
+            }
           };
 
-          const startedAt = performance.now();
-          const snapshots: CleanRecordingSnapshot[] = [];
-          const captureSnapshot = () => {
-            const active = cleanRecordingRef.current;
-            if (!active || active.frameId !== currentFrameIdRef.current) return;
-            const dataUrl = renderSnapshot();
-            const timestamp = Math.max(0, Math.round((performance.now() - startedAt) * 1000));
-            if (snapshots[snapshots.length - 1]?.dataUrl === dataUrl) return;
-            snapshots.push({ dataUrl, timestamp });
-          };
-
-          cleanRecordingRef.current = {
-            mode: 'snapshots',
-            frameId,
-            startedAt,
-            snapshots,
-            captureSnapshot,
-            videoConfig,
-            audioConfig,
+          const controller: ActiveCaptureController = {
+            sessionId: session.id,
             outputWidth,
             outputHeight,
+            accumulatedMs: resume ? Math.max(0, session.elapsedMs || 0) : 0,
+            visibleStartAt: document.visibilityState === 'hidden' ? null : Date.now(),
+            lastTimestampMs: resume ? Math.max(0, session.elapsedMs || 0) : 0,
+            nextSeq: resume ? Math.max(0, session.snapshotCount || 0) : 0,
+            savedCount: resume ? Math.max(0, session.snapshotCount || 0) : 0,
+            lastSignature: null,
+            lastLayerSignature: null,
+            lastSourceHash: null,
+            capturing: false,
+            pendingCapture: false,
+            pendingForce: false,
+            writeQueue: Promise.resolve(),
+            strokeIntervalId: null,
+            compositionIntervalId: null,
+            layerDebounceId: null,
+            disposed: false,
+
+            getElapsedMs: () => {
+              const extra =
+                controller.visibleStartAt !== null ? Math.max(0, Date.now() - controller.visibleStartAt) : 0;
+              return Math.max(controller.lastTimestampMs, Math.round(controller.accumulatedMs + extra));
+            },
+
+            capture: async (force = false) => {
+              if (controller.disposed) return;
+              if (controller.capturing) {
+                controller.pendingCapture = true;
+                controller.pendingForce = controller.pendingForce || force;
+                return;
+              }
+              const liveCanvas = canvasRef.current;
+              if (!liveCanvas) return;
+
+              controller.capturing = true;
+              try {
+                const liveElements = sceneElementsRef.current.filter((item) => item.visible && item.imageDataUrl);
+                const liveBg = backgroundColorRef.current;
+                const fillBg = !liveBg || liveBg === 'transparent' ? '#FFFFFF' : liveBg;
+                const layerSig = buildLayerSignature(liveElements, fillBg, currentFrameIdRef.current);
+
+                // Quick pre-check when not forced to avoid encoding identical idle frames.
+                if (!force && sampleCtx && controller.lastLayerSignature === layerSig) {
+                  const sourceHash = hashCanvasSample(liveCanvas, sampleCtx);
+                  if (controller.lastSourceHash === sourceHash) {
+                    return;
+                  }
+                }
+
+                // Always resolve current visible layers so newly added/edited characters appear accurately.
+                const loadedElements = await Promise.all(
+                  liveElements.map(async (item) => ({
+                    item,
+                    image: await getCachedElementImage(item.imageDataUrl),
+                  }))
+                );
+                if (controller.disposed) return;
+
+                const currentCanvas = canvasRef.current;
+                if (!currentCanvas) return;
+
+                const sourceW = widthRef.current || outputWidth;
+                const sourceH = heightRef.current || outputHeight;
+                const scaleX = outputWidth / sourceW;
+                const scaleY = outputHeight / sourceH;
+
+                context.fillStyle = fillBg;
+                context.fillRect(0, 0, outputWidth, outputHeight);
+                context.drawImage(currentCanvas, 0, 0, outputWidth, outputHeight);
+
+                loadedElements.forEach(({ item, image }) => {
+                  if (!image) return;
+                  const pivotX = item.pivotX ?? 0.5;
+                  const pivotY = item.pivotY ?? 0.5;
+                  const naturalWidth = image.naturalWidth || image.width || item.width;
+                  const naturalHeight = image.naturalHeight || image.height || item.height;
+                  const containScale = Math.min(item.width / naturalWidth, item.height / naturalHeight);
+                  const drawWidth = naturalWidth * containScale;
+                  const drawHeight = naturalHeight * containScale;
+                  const offsetX = (item.width - drawWidth) / 2;
+                  const offsetY = (item.height - drawHeight) / 2;
+
+                  context.save();
+                  context.scale(scaleX, scaleY);
+                  context.globalAlpha = Math.max(0, Math.min(1, item.opacity ?? 1));
+                  context.translate(item.x + pivotX * item.width, item.y + pivotY * item.height);
+                  context.rotate(((item.rotation || 0) * Math.PI) / 180);
+                  context.drawImage(
+                    image,
+                    -pivotX * item.width + offsetX,
+                    -pivotY * item.height + offsetY,
+                    drawWidth,
+                    drawHeight
+                  );
+                  context.restore();
+                });
+
+                const sourceHash = sampleCtx ? hashCanvasSample(currentCanvas, sampleCtx) : null;
+                const compositeHash = sampleCtx ? hashCanvasSample(output, sampleCtx) : null;
+                const fullSig = compositeHash ? `${compositeHash}|${layerSig}` : null;
+
+                if (!force && fullSig && fullSig === controller.lastSignature) {
+                  controller.lastLayerSignature = layerSig;
+                  controller.lastSourceHash = sourceHash;
+                  return;
+                }
+
+                const blob = await encodeCanvasBlob(output);
+                if (controller.disposed) return;
+
+                const elapsedMs = controller.getElapsedMs();
+                const seq = controller.nextSeq;
+                controller.nextSeq += 1;
+                controller.lastTimestampMs = elapsedMs;
+                controller.lastSignature = fullSig;
+                controller.lastLayerSignature = layerSig;
+                controller.lastSourceHash = sourceHash;
+
+                // Queue progressive IndexedDB write sequentially so seq ordering stays intact.
+                controller.writeQueue = controller.writeQueue
+                  .then(async () => {
+                    const updated = await appendRecordingSnapshot({
+                      sessionId: controller.sessionId,
+                      seq,
+                      timestampMs: elapsedMs,
+                      blob,
+                    });
+                    controller.savedCount = Math.max(controller.savedCount, updated.snapshotCount);
+                    onRecordingStatsChangeRef.current?.({
+                      elapsedMs: controller.getElapsedMs(),
+                      snapshotCount: controller.savedCount,
+                    });
+                  })
+                  .catch((err) => {
+                    const msg =
+                      err instanceof Error
+                        ? err.message
+                        : 'Falha ao salvar um quadro da gravação localmente.';
+                    onRecordingErrorRef.current?.(msg);
+                  });
+              } finally {
+                controller.capturing = false;
+                if (controller.pendingCapture && !controller.disposed) {
+                  const nextForce = controller.pendingForce;
+                  controller.pendingCapture = false;
+                  controller.pendingForce = false;
+                  void controller.capture(nextForce);
+                }
+              }
+            },
+
+            detachOnly: () => {
+              controller.disposed = true;
+              if (controller.strokeIntervalId !== null) {
+                window.clearInterval(controller.strokeIntervalId);
+                controller.strokeIntervalId = null;
+              }
+              if (controller.compositionIntervalId !== null) {
+                window.clearInterval(controller.compositionIntervalId);
+                controller.compositionIntervalId = null;
+              }
+              if (controller.layerDebounceId !== null) {
+                window.clearTimeout(controller.layerDebounceId);
+                controller.layerDebounceId = null;
+              }
+              document.removeEventListener('visibilitychange', onVisibilityChange);
+              window.removeEventListener('pagehide', onPageHide);
+            },
+
+            stopAndFlush: async () => {
+              // Capture final state BEFORE stopping intervals or marking disposed.
+              if (controller.visibleStartAt !== null) {
+                controller.accumulatedMs += Math.max(0, Date.now() - controller.visibleStartAt);
+                controller.visibleStartAt = null;
+              }
+              const finalElapsedMs = controller.getElapsedMs();
+
+              // Wait briefly for any in-flight capture so the final forced capture actually executes.
+              const waitDeadline = Date.now() + 8_000;
+              while (controller.capturing && Date.now() < waitDeadline) {
+                await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
+              }
+              if (!controller.disposed) {
+                await controller.capture(true);
+              }
+              const postWaitDeadline = Date.now() + 8_000;
+              while (controller.capturing && Date.now() < postWaitDeadline) {
+                await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
+              }
+
+              controller.detachOnly();
+
+              try {
+                await waitWithTimeout(controller.writeQueue, 15_000);
+              } catch (err) {
+                onRecordingErrorRef.current?.(
+                  err instanceof Error ? err.message : 'Tempo esgotado ao salvar os quadros finais.'
+                );
+              }
+
+              const safeElapsed = Math.max(finalElapsedMs, controller.lastTimestampMs);
+              await updateRecordingSession(controller.sessionId, {
+                elapsedMs: safeElapsed,
+                snapshotCount: controller.savedCount,
+              }).catch(() => {});
+
+              return { elapsedMs: safeElapsed, snapshotCount: controller.savedCount };
+            },
           };
-          // The first checkpoint is the exact canvas state at the moment recording starts.
-          captureSnapshot();
-          return snapshots.length > 0;
+
+          const onVisibilityChange = () => {
+            if (document.visibilityState === 'hidden') {
+              if (controller.visibleStartAt !== null) {
+                controller.accumulatedMs += Math.max(0, Date.now() - controller.visibleStartAt);
+                controller.visibleStartAt = null;
+              }
+              const elapsed = controller.getElapsedMs();
+              void controller.capture(true).finally(() => {
+                void updateRecordingSession(controller.sessionId, {
+                  elapsedMs: elapsed,
+                  snapshotCount: controller.savedCount,
+                }).catch(() => {});
+              });
+            } else if (controller.visibleStartAt === null) {
+              controller.visibleStartAt = Date.now();
+            }
+          };
+
+          const onPageHide = () => {
+            if (controller.visibleStartAt !== null) {
+              controller.accumulatedMs += Math.max(0, Date.now() - controller.visibleStartAt);
+              controller.visibleStartAt = null;
+            }
+            const elapsed = controller.getElapsedMs();
+            void controller.capture(true);
+            void updateRecordingSession(controller.sessionId, {
+              elapsedMs: elapsed,
+              snapshotCount: controller.savedCount,
+            }).catch(() => {});
+          };
+
+          document.addEventListener('visibilitychange', onVisibilityChange);
+          window.addEventListener('pagehide', onPageHide);
+
+          // Capture smoothly during active strokes (every 750ms).
+          controller.strokeIntervalId = window.setInterval(() => {
+            if (isDrawingRef.current) {
+              void controller.capture(true);
+            }
+          }, 750);
+
+          // Periodic composition check & stats tick (catches any layer/frame/idle timing updates).
+          controller.compositionIntervalId = window.setInterval(() => {
+            void controller.capture(false);
+            onRecordingStatsChangeRef.current?.({
+              elapsedMs: controller.getElapsedMs(),
+              snapshotCount: controller.savedCount,
+            });
+          }, 2_500);
+
+          cleanRecordingRef.current = controller;
+
+          // Capture the initial checkpoint immediately and confirm it persisted.
+          await controller.capture(true);
+          await waitWithTimeout(controller.writeQueue, 10_000);
+          return controller.savedCount > 0;
         },
-        stopCleanRecording: async () => {
+
+        pauseCleanRecording: async () => {
           const active = cleanRecordingRef.current;
-          if (!active || active.mode !== 'snapshots') {
-            throw new Error('Nenhuma gravação está em andamento.');
-          }
+          if (!active) return null;
+          cleanRecordingRef.current = null;
+          return active.stopAndFlush();
+        },
 
-          // Capture the last committed state before beginning finalization.
-          active.captureSnapshot();
-          const durationUs = Math.max(1_000_000, Math.round((performance.now() - active.startedAt) * 1000));
-          const frameDurationUs = Math.round(1_000_000 / 30);
-          const frameCount = Math.max(30, Math.ceil((durationUs * 30) / 1_000_000));
-          const finalDurationUs = Math.round((frameCount * 1_000_000) / 30);
-          const target = new ArrayBufferTarget();
-          const muxer = new Muxer({
-            target,
-            video: {
-              codec: 'avc',
-              width: active.outputWidth,
-              height: active.outputHeight,
-              frameRate: 30,
-            },
-            audio: {
-              codec: 'aac',
-              numberOfChannels: 1,
-              sampleRate: 48_000,
-            },
-            fastStart: 'in-memory',
-            firstTimestampBehavior: 'strict',
-          });
-
-          let videoEncoder: VideoEncoder | null = null;
-          let audioEncoder: AudioEncoder | null = null;
-          const encoderErrorState: { error: Error | null } = { error: null };
-
-          try {
-            const decodedSnapshots = await Promise.all(
-              active.snapshots.map(async (snapshot) => ({
-                timestamp: snapshot.timestamp,
-                image: await loadImage(snapshot.dataUrl),
-              }))
-            );
-            if (!decodedSnapshots.length) throw new Error('A gravação não contém quadros do processo.');
-
-            videoEncoder = new VideoEncoder({
-              output: (chunk, metadata) => muxer.addVideoChunk(chunk, metadata),
-              error: (error) => {
-                encoderErrorState.error = error instanceof Error ? error : new Error('Falha ao codificar o vídeo H.264.');
-              },
-            });
-            audioEncoder = new AudioEncoder({
-              output: (chunk, metadata) => muxer.addAudioChunk(chunk, metadata),
-              error: (error) => {
-                encoderErrorState.error = error instanceof Error ? error : new Error('Falha ao codificar a faixa AAC silenciosa.');
-              },
-            });
-            videoEncoder.configure(active.videoConfig);
-            audioEncoder.configure(active.audioConfig);
-
-            let snapshotIndex = 0;
-            for (let index = 0; index < frameCount; index += 1) {
-              if (encoderErrorState.error) throw encoderErrorState.error;
-              const timestamp = Math.round((index * 1_000_000) / 30);
-              while (
-                snapshotIndex + 1 < decodedSnapshots.length &&
-                decodedSnapshots[snapshotIndex + 1].timestamp <= timestamp
-              ) snapshotIndex += 1;
-
-              const frame = new VideoFrame(decodedSnapshots[snapshotIndex].image, {
-                timestamp,
-                duration: frameDurationUs,
-              });
-              try {
-                videoEncoder.encode(frame, { keyFrame: index === 0 || index % 60 === 0 });
-              } finally {
-                frame.close();
-              }
-              while (videoEncoder.encodeQueueSize > 8) {
-                await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-                if (encoderErrorState.error) throw encoderErrorState.error;
-              }
-            }
-
-            // A silent AAC track is deliberately encoded alongside the video so
-            // mobile/social players receive a conventional MP4 with both tracks.
-            const totalAudioFrames = Math.ceil((finalDurationUs * 48_000) / 1_000_000);
-            for (let offset = 0; offset < totalAudioFrames; offset += 1_024) {
-              if (encoderErrorState.error) throw encoderErrorState.error;
-              const numberOfFrames = Math.min(1_024, totalAudioFrames - offset);
-              const silence = new Float32Array(numberOfFrames);
-              const audioData = new AudioData({
-                format: 'f32',
-                sampleRate: 48_000,
-                numberOfFrames,
-                numberOfChannels: 1,
-                timestamp: Math.round((offset / 48_000) * 1_000_000),
-                data: silence,
-              });
-              try {
-                audioEncoder.encode(audioData);
-              } finally {
-                audioData.close();
-              }
-              while (audioEncoder.encodeQueueSize > 8) {
-                await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-                if (encoderErrorState.error) throw encoderErrorState.error;
-              }
-            }
-
-            await Promise.all([videoEncoder.flush(), audioEncoder.flush()]);
-            if (encoderErrorState.error) throw encoderErrorState.error;
-            muxer.finalize();
-            const blob = new Blob([target.buffer], { type: 'video/mp4' });
-            if (blob.size < 1_024) throw new Error('O MP4 gerado ficou vazio.');
-            return blob;
-          } finally {
-            if (videoEncoder && videoEncoder.state !== 'closed') videoEncoder.close();
-            if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close();
-            cleanRecordingRef.current = null;
-          }
+        getRecordingStats: () => {
+          const active = cleanRecordingRef.current;
+          if (!active) return { active: false, elapsedMs: 0, snapshotCount: 0 };
+          return {
+            active: true,
+            elapsedMs: active.getElapsedMs(),
+            snapshotCount: active.savedCount,
+          };
         },
       }),
-      [frameId, width, height, frameImageDataUrl, sceneElements, backgroundColor, commitCurrentCanvas, emitHistoryFlags, pushHistory, fitCanvasToContainer, onZoomChange]
+      [width, height, frameImageDataUrl, commitCurrentCanvas, emitHistoryFlags, pushHistory, fitCanvasToContainer, onZoomChange]
     );
 
     const clientToCanvasPoint = (clientX: number, clientY: number, pressure: number): Point => {

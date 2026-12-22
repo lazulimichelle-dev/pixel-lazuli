@@ -42,7 +42,11 @@ import {
   Square,
   Trash2,
   Triangle,
+  AlertTriangle,
+  Loader2,
+  RotateCw,
   Undo2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -72,6 +76,34 @@ import { CreativeAssistantPanel } from './CreativeAssistantPanel';
 import { CutoutStudio } from './CutoutStudio';
 import { ElementPixelEditor } from './ElementPixelEditor';
 import { RIGGED_CHARACTER_TEMPLATES, createRiggedTemplateElements } from '../../utils/riggedCharacterTemplates';
+import {
+  createRecordingSession,
+  deleteRecordingSession,
+  getFinishedRecording,
+  getLatestRecordingSessionForProject,
+  getRecordingSession,
+  getRecordingSnapshotBlob,
+  listRecordingSnapshotHeaders,
+  RecordingSession,
+  requestPersistentRecordingStorage,
+  saveFinishedRecording,
+  updateRecordingSession,
+} from '../../services/storage/recordingStore';
+import {
+  decodeBlobToImageSource,
+  encodeTimelineToStandardMp4,
+  findBestH264EncoderConfig,
+  Mp4TimelineItem,
+} from '../../utils/mp4Builder';
+
+function formatRecordingDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
 
 interface StudioWorkspaceProps {
   project: StudioProject;
@@ -151,21 +183,41 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [exportingLabel, setExportingLabel] = useState<string | null>(null);
   const [webmDownload, setWebmDownload] = useState<{ url: string; filename: string } | null>(null);
   const [webmExportError, setWebmExportError] = useState<string | null>(null);
-  const [cleanRecordingActive, setCleanRecordingActive] = useState(false);
+  const [recordingPhase, setRecordingPhase] = useState<'idle' | 'recording' | 'finalizing' | 'ready' | 'error'>('idle');
+  const [recordingSession, setRecordingSession] = useState<RecordingSession | null>(null);
+  const [recoverableSession, setRecoverableSession] = useState<RecordingSession | null>(null);
+  const [recordingStats, setRecordingStats] = useState<{ elapsedMs: number; snapshotCount: number }>({
+    elapsedMs: 0,
+    snapshotCount: 0,
+  });
+  const [recordingProgress, setRecordingProgress] = useState<{ percent: number; message: string } | null>(null);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
+  const [readyDurationSec, setReadyDurationSec] = useState<number | null>(null);
+  const [confirmDiscardAction, setConfirmDiscardAction] = useState<
+    'new-recording' | 'discard-current' | 'discard-recovery' | null
+  >(null);
   const [cleanRecordingUrl, setCleanRecordingUrl] = useState<string | null>(null);
-  const [cleanRecordingExtension, setCleanRecordingExtension] = useState<'mp4' | 'webm'>('webm');
+  const [cleanRecordingFilename, setCleanRecordingFilename] = useState<string>('');
   const [exportSpeed, setExportSpeed] = useState(5);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
 
   const canvasHandleRef = useRef<DrawingCanvasHandle>(null);
   const saveTimeoutRef = useRef<number | null>(null);
+  const finalizingLockRef = useRef(false);
+  const cleanRecordingUrlRef = useRef<string | null>(null);
+  cleanRecordingUrlRef.current = cleanRecordingUrl;
 
   useEffect(() => {
     return () => {
       if (webmDownload?.url) URL.revokeObjectURL(webmDownload.url);
-      if (cleanRecordingUrl) URL.revokeObjectURL(cleanRecordingUrl);
     };
-  }, [webmDownload?.url, cleanRecordingUrl]);
+  }, [webmDownload?.url]);
+
+  useEffect(() => {
+    return () => {
+      if (cleanRecordingUrlRef.current) URL.revokeObjectURL(cleanRecordingUrlRef.current);
+    };
+  }, []);
 
   // Sync when opening a different project
   useEffect(() => {
@@ -176,6 +228,80 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     setActiveFrameId(fId);
     setIsPlaying(false);
   }, [project.id]);
+
+  // Detect saved/recoverable recording sessions in IndexedDB when opening a project.
+  useEffect(() => {
+    let cancelled = false;
+    const loadSavedRecording = async () => {
+      try {
+        const latest = await getLatestRecordingSessionForProject(project.id);
+        if (cancelled) return;
+        if (!latest) {
+          setRecoverableSession(null);
+          setRecordingSession(null);
+          setRecordingPhase('idle');
+          setRecordingError(null);
+          setReadyDurationSec(null);
+          setCleanRecordingFilename('');
+          setCleanRecordingUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return null;
+          });
+          return;
+        }
+
+        if (latest.status === 'ready') {
+          const finished = await getFinishedRecording(latest.id);
+          if (cancelled) return;
+          if (finished && finished.blob && finished.blob.size > 0) {
+            const url = URL.createObjectURL(finished.blob);
+            setCleanRecordingUrl((prev) => {
+              if (prev) URL.revokeObjectURL(prev);
+              return url;
+            });
+            setCleanRecordingFilename(finished.filename);
+            setReadyDurationSec(finished.durationSec);
+            setRecordingSession(latest);
+            setRecordingStats({ elapsedMs: latest.elapsedMs, snapshotCount: latest.snapshotCount });
+            setRecordingPhase('ready');
+            setRecoverableSession(null);
+            setRecordingError(null);
+            return;
+          }
+          // Ready record missing blob: fall back to snapshots so user can re-finalize safely.
+          if (latest.snapshotCount > 0) {
+            setRecoverableSession({ ...latest, status: 'error' });
+            setRecordingSession(null);
+            setRecordingPhase('idle');
+            return;
+          }
+        } else if (latest.snapshotCount > 0) {
+          setRecoverableSession(latest);
+          setRecordingSession(null);
+          setRecordingPhase('idle');
+          setRecordingError(latest.lastError || null);
+        }
+      } catch {
+        // Non-fatal: IndexedDB unavailable in restricted mode.
+      }
+    };
+    void loadSavedRecording();
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id]);
+
+  // Keep live MM:SS timer moving smoothly during active recording.
+  useEffect(() => {
+    if (recordingPhase !== 'recording') return;
+    const id = window.setInterval(() => {
+      const stats = canvasHandleRef.current?.getRecordingStats();
+      if (stats?.active) {
+        setRecordingStats({ elapsedMs: stats.elapsedMs, snapshotCount: stats.snapshotCount });
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [recordingPhase]);
 
   const activeScene: AnimationScene = useMemo(() => {
     return draft.scenes.find((s) => s.id === activeSceneId) || draft.scenes[0];
@@ -990,46 +1116,279 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     }
   };
 
-  const startCleanRecording = async () => {
-    // A finished recording stays available until the user explicitly agrees
-    // to replace it with a new take.
-    if (
-      cleanRecordingUrl &&
-      !window.confirm('Já existe uma gravação pronta para baixar. Iniciar outra gravação vai substituir essa gravação anterior. Deseja continuar?')
-    ) return;
+  const hasSavedOrRecoverableRecording = useCallback(() => {
+    if (cleanRecordingUrl) return true;
+    if (recordingPhase === 'ready' || recordingPhase === 'error') return true;
+    if (recoverableSession && recoverableSession.snapshotCount > 0) return true;
+    return false;
+  }, [cleanRecordingUrl, recordingPhase, recoverableSession]);
 
-    setIsPlaying(false);
-    try {
-      const started = await canvasHandleRef.current?.startCleanRecording();
-      if (!started) {
-        showToast('Este navegador não disponibilizou H.264 e AAC para gerar o MP4. A gravação anterior foi preservada.');
+  const startNewRecordingSession = useCallback(
+    async (replaceExisting: boolean) => {
+      if (finalizingLockRef.current) return;
+      setIsPlaying(false);
+      setRecordingError(null);
+
+      // Probe H.264 support BEFORE touching or discarding any previous recording.
+      const encoderSupport = await findBestH264EncoderConfig(draft.width, draft.height);
+      if (!encoderSupport) {
+        showToast(
+          'Este navegador não disponibilizou codificação H.264 (MP4). A gravação anterior foi preservada.'
+        );
         return;
       }
-      if (cleanRecordingUrl) URL.revokeObjectURL(cleanRecordingUrl);
-      setCleanRecordingUrl(null);
-      setCleanRecordingActive(true);
-      showToast('Gravação do processo iniciada. Cada edição concluída será guardada.');
-    } catch {
-      showToast('Não foi possível iniciar a gravação. A gravação anterior foi preservada.');
-    }
-  };
 
-  const stopCleanRecording = async () => {
-    try {
-      const blob = await canvasHandleRef.current?.stopCleanRecording();
-      if (!blob || blob.size === 0) throw new Error('O vídeo ficou vazio.');
-      setCleanRecordingExtension(blob.type.toLowerCase().includes('mp4') ? 'mp4' : 'webm');
-      setCleanRecordingUrl((previous) => {
-        if (previous) URL.revokeObjectURL(previous);
-        return URL.createObjectURL(blob);
-      });
-      setCleanRecordingActive(false);
-      showToast('Vídeo pronto! Toque em Baixar gravação.');
-    } catch (error) {
-      setCleanRecordingActive(false);
-      showToast(error instanceof Error ? error.message : 'Falha ao finalizar a gravação.');
+      if (replaceExisting) {
+        const idsToDelete = new Set<string>();
+        if (recordingSession?.id) idsToDelete.add(recordingSession.id);
+        if (recoverableSession?.id) idsToDelete.add(recoverableSession.id);
+        for (const id of idsToDelete) {
+          try {
+            await deleteRecordingSession(id);
+          } catch {
+            // Continue creating the new session after explicit user confirmation.
+          }
+        }
+        setCleanRecordingUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return null;
+        });
+        setCleanRecordingFilename('');
+        setReadyDurationSec(null);
+        setRecoverableSession(null);
+      }
+
+      void requestPersistentRecordingStorage();
+
+      let created: RecordingSession | null = null;
+      try {
+        created = await createRecordingSession({
+          id: createId('rec'),
+          projectId: draft.id,
+          projectTitle: draft.title,
+          width: encoderSupport.width,
+          height: encoderSupport.height,
+          backgroundColor: activeScene.backgroundColor,
+        });
+        const started = await canvasHandleRef.current?.startCleanRecording(created, false);
+        if (!started) {
+          await deleteRecordingSession(created.id).catch(() => {});
+          showToast('Não foi possível iniciar a gravação. A gravação anterior foi preservada.');
+          return;
+        }
+        setRecordingSession(created);
+        setRecordingStats({ elapsedMs: 0, snapshotCount: 1 });
+        setRecordingPhase('recording');
+        setRecordingProgress(null);
+        showToast('Gravação do processo iniciada. Cada traço é salvo localmente durante o desenho.');
+      } catch (err) {
+        if (created) {
+          await deleteRecordingSession(created.id).catch(() => {});
+        }
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível iniciar a gravação no armazenamento local.'
+        );
+      }
+    },
+    [activeScene.backgroundColor, draft.height, draft.id, draft.title, draft.width, recoverableSession?.id, recordingSession?.id, showToast]
+  );
+
+  const handleRequestStartRecording = useCallback(() => {
+    if (recordingPhase === 'finalizing' || recordingPhase === 'recording') return;
+    if (hasSavedOrRecoverableRecording()) {
+      setConfirmDiscardAction('new-recording');
+      return;
     }
-  };
+    void startNewRecordingSession(false);
+  }, [hasSavedOrRecoverableRecording, recordingPhase, startNewRecordingSession]);
+
+  const handleResumeRecoverableRecording = useCallback(
+    async (session: RecordingSession) => {
+      if (finalizingLockRef.current) return;
+      setIsPlaying(false);
+      setRecordingError(null);
+      try {
+        const resumed = await canvasHandleRef.current?.startCleanRecording(session, true);
+        if (!resumed) {
+          showToast('Não foi possível retomar a gravação. Você ainda pode tentar finalizar e baixar.');
+          return;
+        }
+        const updated = await updateRecordingSession(session.id, {
+          status: 'recording',
+          lastError: undefined,
+        });
+        const active = updated || { ...session, status: 'recording' as const, lastError: undefined };
+        setRecordingSession(active);
+        setRecoverableSession(null);
+        setRecordingStats({ elapsedMs: active.elapsedMs, snapshotCount: active.snapshotCount });
+        setRecordingPhase('recording');
+        showToast('Gravação retomada! Continue desenhando normalmente.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Erro ao retomar a gravação.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleFinalizeRecording = useCallback(
+    async (explicitSession?: RecordingSession) => {
+      if (finalizingLockRef.current) return;
+      finalizingLockRef.current = true;
+      setIsPlaying(false);
+
+      let targetSession: RecordingSession | null =
+        explicitSession || recordingSession || recoverableSession;
+      if (!targetSession) {
+        finalizingLockRef.current = false;
+        showToast('Nenhuma gravação encontrada para finalizar.');
+        return;
+      }
+
+      setRecordingPhase('finalizing');
+      setRecordingError(null);
+      setRecordingProgress({ percent: 1, message: 'Salvando o último quadro da gravação...' });
+
+      try {
+        let flushedStats: { elapsedMs: number; snapshotCount: number } | null = null;
+        if (!explicitSession) {
+          flushedStats = (await canvasHandleRef.current?.pauseCleanRecording()) || null;
+        }
+
+        const latestFromDb = await getRecordingSession(targetSession.id);
+        if (latestFromDb) targetSession = latestFromDb;
+
+        const safeElapsedMs = Math.max(
+          targetSession.elapsedMs || 0,
+          flushedStats?.elapsedMs || 0
+        );
+        await updateRecordingSession(targetSession.id, {
+          status: 'finalizing',
+          elapsedMs: safeElapsedMs,
+          lastError: undefined,
+        });
+
+        setRecordingProgress({ percent: 4, message: 'Carregando quadros salvos...' });
+        const headers = await listRecordingSnapshotHeaders(targetSession.id);
+        if (!headers.length) {
+          throw new Error(
+            'Nenhum quadro foi encontrado no armazenamento local para esta gravação.'
+          );
+        }
+
+        const totalDurationMs = Math.max(
+          safeElapsedMs,
+          headers[headers.length - 1].timestampMs,
+          1_000
+        );
+
+        const items: Mp4TimelineItem[] = headers.map((header) => ({
+          timestampMs: header.timestampMs,
+          loadImage: async () => {
+            const snap = await getRecordingSnapshotBlob(header.id);
+            if (!snap || !snap.blob) {
+              throw new Error('Um quadro salvo da gravação não pôde ser lido do dispositivo.');
+            }
+            return decodeBlobToImageSource(snap.blob);
+          },
+        }));
+
+        const { blob, durationSec } = await encodeTimelineToStandardMp4({
+          items,
+          totalDurationMs,
+          width: targetSession.width,
+          height: targetSession.height,
+          backgroundColor: targetSession.backgroundColor,
+          onProgress: (percent, message) => {
+            setRecordingProgress({ percent, message });
+          },
+        });
+
+        const filename = `${sanitizeFilename(targetSession.projectTitle || draft.title)}-processo.mp4`;
+        await saveFinishedRecording({
+          sessionId: targetSession.id,
+          blob,
+          filename,
+          durationSec,
+        });
+
+        const objectUrl = URL.createObjectURL(blob);
+        setCleanRecordingUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return objectUrl;
+        });
+        setCleanRecordingFilename(filename);
+        setReadyDurationSec(durationSec);
+        setRecordingSession({ ...targetSession, status: 'ready', elapsedMs: totalDurationMs, lastError: undefined });
+        setRecordingStats({ elapsedMs: totalDurationMs, snapshotCount: headers.length });
+        setRecoverableSession(null);
+        setRecordingPhase('ready');
+        setRecordingProgress(null);
+        showToast(`MP4 pronto (${formatRecordingDuration(durationSec * 1000)})! Toque em Baixar gravação.`);
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Falha ao finalizar o vídeo MP4. Seus quadros continuam salvos.';
+        setRecordingError(message);
+        setRecordingProgress(null);
+        if (targetSession) {
+          await updateRecordingSession(targetSession.id, {
+            status: 'error',
+            lastError: message,
+          }).catch(() => {});
+          setRecordingSession({ ...targetSession, status: 'error', lastError: message });
+        }
+        setRecordingPhase('error');
+        showToast(message);
+      } finally {
+        finalizingLockRef.current = false;
+      }
+    },
+    [draft.title, recoverableSession, recordingSession, showToast]
+  );
+
+  const handleConfirmDiscard = useCallback(async () => {
+    const action = confirmDiscardAction;
+    setConfirmDiscardAction(null);
+    if (!action) return;
+
+    if (action === 'new-recording') {
+      await startNewRecordingSession(true);
+      return;
+    }
+
+    const sessionToRemove = action === 'discard-recovery' ? recoverableSession : recordingSession;
+    if (sessionToRemove?.id) {
+      try {
+        await deleteRecordingSession(sessionToRemove.id);
+      } catch {
+        showToast('Não foi possível remover a gravação salva.');
+        return;
+      }
+    }
+
+    if (action === 'discard-recovery') {
+      setRecoverableSession(null);
+      setRecordingError(null);
+      showToast('Gravação recuperável descartada.');
+      return;
+    }
+
+    setCleanRecordingUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setCleanRecordingFilename('');
+    setReadyDurationSec(null);
+    setRecordingSession(null);
+    setRecordingError(null);
+    setRecordingProgress(null);
+    setRecordingStats({ elapsedMs: 0, snapshotCount: 0 });
+    setRecordingPhase('idle');
+    showToast('Gravação descartada.');
+  }, [confirmDiscardAction, recoverableSession, recordingSession, showToast, startNewRecordingSession]);
 
   const handleArtworkModeChange = (mode: ArtworkMode) => {
     persistDraft(
@@ -1297,6 +1656,11 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 setCanRedo(r);
               }}
               onZoomChange={setZoomPercent}
+              onRecordingStatsChange={(stats) => setRecordingStats(stats)}
+              onRecordingError={(msg) => {
+                setRecordingError(msg);
+                showToast(msg);
+              }}
             />
 
             {/* Quick access to the simplified cutout workflow and scene layers. */}
@@ -1652,9 +2016,91 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
       {/* Bottom 2D Frame-by-Frame Animation Timeline */}
       <section className="shrink-0 border-t border-slate-800 bg-[#0B1122]">
+        {/* Recovery Banner for unfinished recordings detected in IndexedDB */}
+        {recoverableSession && recordingPhase === 'idle' && (
+          <div className="px-2 sm:px-4 py-2 border-b border-amber-500/30 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-amber-100 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="truncate">
+                Gravação anterior encontrada ({formatRecordingDuration(recoverableSession.elapsedMs)} · {recoverableSession.snapshotCount} quadros salvos).
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => void handleFinalizeRecording(recoverableSession)}
+                className="min-h-[36px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Finalizar e baixar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleResumeRecoverableRecording(recoverableSession)}
+                className="min-h-[36px] px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold"
+              >
+                Continuar gravando
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDiscardAction('discard-recovery')}
+                className="min-h-[36px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+              >
+                Descartar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Finalizing Progress Strip */}
+        {recordingPhase === 'finalizing' && recordingProgress && (
+          <div className="px-2 sm:px-4 py-2 border-b border-blue-500/30 bg-blue-500/10 flex items-center gap-3 text-xs text-blue-100">
+            <Loader2 className="w-4 h-4 animate-spin text-blue-400 shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="truncate font-medium">{recordingProgress.message}</span>
+                <span className="font-mono-nums font-semibold shrink-0">{recordingProgress.percent}%</span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-blue-500 transition-all duration-150"
+                  style={{ width: `${Math.max(2, Math.min(100, recordingProgress.percent))}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Error Retry Strip (keeps saved snapshots intact!) */}
+        {recordingPhase === 'error' && recordingError && (
+          <div className="px-2 sm:px-4 py-2 border-b border-rose-500/30 bg-rose-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-rose-100 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span className="truncate">{recordingError}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleFinalizeRecording(recordingSession || undefined)}
+                className="min-h-[36px] px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold flex items-center gap-1.5"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>Tentar novamente</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDiscardAction('discard-current')}
+                className="min-h-[36px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+              >
+                Descartar
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Timeline Control Strip */}
         <div className="px-2 sm:px-4 py-1.5 flex items-center justify-between gap-2 border-b border-slate-800/70">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
               onClick={() => setIsPlaying((p) => !p)}
@@ -1684,20 +2130,65 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               <span className="hidden sm:inline">Onion Skin</span>
             </button>
 
-            <div className="flex items-center gap-1">
-              {!cleanRecordingActive ? (
-                <button type="button" disabled={isPlaying} onClick={startCleanRecording} className="min-h-[44px] px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-200 text-xs font-semibold flex items-center gap-2 disabled:opacity-40">
-                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> Gravar desenho
+            <div className="flex items-center gap-1.5">
+              {recordingPhase === 'recording' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleFinalizeRecording()}
+                  className="min-h-[44px] px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap"
+                >
+                  <span className="h-2.5 w-2.5 rounded-full bg-white animate-pulse shrink-0" />
+                  <span className="font-mono-nums">{formatRecordingDuration(recordingStats.elapsedMs)}</span>
+                  <span className="hidden sm:inline font-mono-nums opacity-80">· {recordingStats.snapshotCount}q</span>
+                  <Square className="h-3.5 w-3.5 fill-current shrink-0" />
+                  <span>Finalizar</span>
+                </button>
+              ) : recordingPhase === 'finalizing' ? (
+                <button
+                  type="button"
+                  disabled
+                  className="min-h-[44px] px-3 rounded-xl bg-blue-600/70 text-white text-xs font-semibold flex items-center gap-2 opacity-90 cursor-wait whitespace-nowrap"
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  <span className="font-mono-nums">
+                    Finalizando {recordingProgress?.percent ?? 0}%
+                  </span>
                 </button>
               ) : (
-                <button type="button" onClick={() => void stopCleanRecording()} className="min-h-[44px] px-3 rounded-xl bg-rose-600 text-white text-xs font-semibold flex items-center gap-2">
-                  <Square className="h-3.5 w-3.5 fill-current" /> Finalizar
+                <button
+                  type="button"
+                  disabled={isPlaying}
+                  onClick={handleRequestStartRecording}
+                  className="min-h-[44px] px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-xs font-semibold flex items-center gap-2 disabled:opacity-40 whitespace-nowrap"
+                >
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500 shrink-0" />
+                  <span>Gravar desenho</span>
                 </button>
               )}
-              {cleanRecordingUrl && (
-                <a href={cleanRecordingUrl} download={`${sanitizeFilename(draft.title)}-gravacao-limpa.${cleanRecordingExtension}`} className="min-h-[44px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap">
-                  <Download className="h-4 w-4" /> Baixar gravação
-                </a>
+
+              {cleanRecordingUrl && recordingPhase !== 'recording' && recordingPhase !== 'finalizing' && (
+                <>
+                  <a
+                    href={cleanRecordingUrl}
+                    download={cleanRecordingFilename || `${sanitizeFilename(draft.title)}-processo.mp4`}
+                    className="min-h-[44px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Download className="h-4 w-4 shrink-0" />
+                    <span>
+                      Baixar gravação
+                      {readyDurationSec ? ` (${formatRecordingDuration(readyDurationSec * 1000)})` : ''}
+                    </span>
+                  </a>
+                  <button
+                    type="button"
+                    aria-label="Descartar gravação pronta"
+                    title="Descartar gravação"
+                    onClick={() => setConfirmDiscardAction('discard-current')}
+                    className="min-h-[44px] min-w-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </>
               )}
             </div>
 
@@ -1974,6 +2465,46 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-semibold text-white"
               >
                 Limpar quadro
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Discard / Replace Recording Modal */}
+      {confirmDiscardAction && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setConfirmDiscardAction(null)}
+        >
+          <div
+            className="w-full max-w-sm bg-[#111930] border border-slate-800 rounded-2xl p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold text-white">
+              {confirmDiscardAction === 'new-recording'
+                ? 'Substituir gravação anterior?'
+                : 'Descartar gravação salva?'}
+            </h3>
+            <p className="text-sm text-slate-300">
+              {confirmDiscardAction === 'new-recording'
+                ? 'Existe uma gravação anterior salva neste projeto. Iniciar uma nova gravação vai descartar os quadros anteriores permanentemente.'
+                : 'Todos os quadros salvos desta gravação serão removidos do armazenamento local.'}
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscardAction(null)}
+                className="min-h-[44px] px-4 rounded-xl bg-slate-800 text-sm font-medium text-slate-200 hover:bg-slate-700"
+              >
+                Manter gravação
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDiscard()}
+                className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-semibold text-white"
+              >
+                {confirmDiscardAction === 'new-recording' ? 'Descartar e gravar' : 'Descartar'}
               </button>
             </div>
           </div>
