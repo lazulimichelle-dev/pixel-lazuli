@@ -61,6 +61,8 @@ interface Point {
 
 interface ActiveCaptureController {
   sessionId: string;
+  targetFrameId: string;
+  lockedBackgroundColor: string;
   outputWidth: number;
   outputHeight: number;
   accumulatedMs: number;
@@ -69,7 +71,6 @@ interface ActiveCaptureController {
   nextSeq: number;
   savedCount: number;
   lastSignature: string | null;
-  lastLayerSignature: string | null;
   lastSourceHash: string | null;
   capturing: boolean;
   pendingCapture: boolean;
@@ -145,18 +146,9 @@ function hashCanvasSample(canvas: HTMLCanvasElement, sampleCtx: CanvasRenderingC
   return `${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
 }
 
-function buildLayerSignature(elements: SceneElement[], bg: string, fId: string): string {
-  const parts = elements
-    .filter((item) => item.visible && item.imageDataUrl)
-    .map(
-      (item) =>
-        `${item.id}:${Math.round(item.x)}:${Math.round(item.y)}:${Math.round(item.width)}:${Math.round(
-          item.height
-        )}:${Math.round(item.rotation || 0)}:${Math.round((item.opacity ?? 1) * 100)}:${
-          item.imageDataUrl.length
-        }:${item.imageDataUrl.slice(-16)}`
-    );
-  return `${fId}|${bg}|${parts.join(';')}`;
+function getBaseFrameId(frameKey: string): string {
+  const sep = frameKey.indexOf(':');
+  return sep >= 0 ? frameKey.slice(0, sep) : frameKey;
 }
 
 async function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
@@ -217,9 +209,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
     const cleanRecordingRef = useRef<ActiveCaptureController | null>(null);
-    const elementImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
     const currentFrameIdRef = useRef(frameId);
-    const sceneElementsRef = useRef<SceneElement[]>(sceneElements);
+    const isPlayingRef = useRef(isPlaying);
     const backgroundColorRef = useRef(backgroundColor);
     const widthRef = useRef(width);
     const heightRef = useRef(height);
@@ -227,7 +218,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const onRecordingErrorRef = useRef(onRecordingError);
 
     currentFrameIdRef.current = frameId;
-    sceneElementsRef.current = sceneElements;
+    isPlayingRef.current = isPlaying;
     backgroundColorRef.current = backgroundColor;
     widthRef.current = width;
     heightRef.current = height;
@@ -410,16 +401,18 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       void cleanRecordingRef.current?.capture(true);
     }, [onFrameChange]);
 
-    // Keep capturing when frames, background, or layers change while recording.
+    // Re-check drawing layer only when returning to the recorded frame (never trigger on
+    // sceneElements / reference overlay visibility toggles).
     useEffect(() => {
       const active = cleanRecordingRef.current;
       if (!active || active.disposed) return;
+      if (getBaseFrameId(frameId) !== active.targetFrameId) return;
       if (active.layerDebounceId !== null) window.clearTimeout(active.layerDebounceId);
       active.layerDebounceId = window.setTimeout(() => {
         active.layerDebounceId = null;
         void active.capture(false);
       }, 280);
-    }, [frameId, sceneElements, backgroundColor]);
+    }, [frameId]);
 
     useImperativeHandle(
       ref,
@@ -508,32 +501,27 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           sampleCanvas.height = 48;
           const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
 
-          const getCachedElementImage = async (dataUrl: string): Promise<HTMLImageElement | null> => {
-            const cache = elementImageCacheRef.current;
-            const cached = cache.get(dataUrl);
-            if (cached && cached.complete && cached.naturalWidth > 0) {
-              return cached;
-            }
-            try {
-              const img = await Promise.race([
-                loadImage(dataUrl),
-                new Promise<HTMLImageElement>((_resolve, reject) =>
-                  window.setTimeout(() => reject(new Error('timeout')), 4_000)
-                ),
-              ]);
-              if (cache.size > 48) {
-                const oldestKey = cache.keys().next().value;
-                if (oldestKey) cache.delete(oldestKey);
-              }
-              cache.set(dataUrl, img);
-              return img;
-            } catch {
-              return null;
-            }
-          };
+          const lockedFrameId =
+            (resume && session.sourceFrameId) || session.sourceFrameId || getBaseFrameId(currentFrameIdRef.current);
+          const lockedBg =
+            !session.backgroundColor || session.backgroundColor === 'transparent'
+              ? '#FFFFFF'
+              : session.backgroundColor;
+
+          // Wait briefly if the drawing frame is still finishing its initial image load.
+          const loadWaitDeadline = Date.now() + 2_000;
+          while (
+            getBaseFrameId(currentFrameIdRef.current) === lockedFrameId &&
+            loadedFrameKeyRef.current !== currentFrameIdRef.current &&
+            Date.now() < loadWaitDeadline
+          ) {
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
+          }
 
           const controller: ActiveCaptureController = {
             sessionId: session.id,
+            targetFrameId: lockedFrameId,
+            lockedBackgroundColor: lockedBg,
             outputWidth,
             outputHeight,
             accumulatedMs: resume ? Math.max(0, session.elapsedMs || 0) : 0,
@@ -542,7 +530,6 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             nextSeq: resume ? Math.max(0, session.snapshotCount || 0) : 0,
             savedCount: resume ? Math.max(0, session.snapshotCount || 0) : 0,
             lastSignature: null,
-            lastLayerSignature: null,
             lastSourceHash: null,
             capturing: false,
             pendingCapture: false,
@@ -561,6 +548,12 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
 
             capture: async (force = false) => {
               if (controller.disposed) return;
+              // Never record playback, other frames (such as reference frames),
+              // or mid-load blank canvases during frame switches.
+              if (isPlayingRef.current) return;
+              if (getBaseFrameId(currentFrameIdRef.current) !== controller.targetFrameId) return;
+              if (loadedFrameKeyRef.current !== currentFrameIdRef.current) return;
+
               if (controller.capturing) {
                 controller.pendingCapture = true;
                 controller.pendingForce = controller.pendingForce || force;
@@ -571,86 +564,47 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
 
               controller.capturing = true;
               try {
-                const liveElements = sceneElementsRef.current.filter((item) => item.visible && item.imageDataUrl);
-                const liveBg = backgroundColorRef.current;
-                const fillBg = !liveBg || liveBg === 'transparent' ? '#FFFFFF' : liveBg;
-                const layerSig = buildLayerSignature(liveElements, fillBg, currentFrameIdRef.current);
+                const fillBg = controller.lockedBackgroundColor;
+                const sourceHash = sampleCtx ? hashCanvasSample(liveCanvas, sampleCtx) : null;
+                const fullSig = sourceHash ? `${fillBg}|${sourceHash}` : null;
 
                 // Quick pre-check when not forced to avoid encoding identical idle frames.
-                if (!force && sampleCtx && controller.lastLayerSignature === layerSig) {
-                  const sourceHash = hashCanvasSample(liveCanvas, sampleCtx);
-                  if (controller.lastSourceHash === sourceHash) {
-                    return;
-                  }
+                if (!force && fullSig && controller.lastSignature === fullSig) {
+                  return;
                 }
 
-                // Always resolve current visible layers so newly added/edited characters appear accurately.
-                const loadedElements = await Promise.all(
-                  liveElements.map(async (item) => ({
-                    item,
-                    image: await getCachedElementImage(item.imageDataUrl),
-                  }))
-                );
-                if (controller.disposed) return;
+                // Double-check frame lock right before copying pixels from the drawing canvas.
+                if (
+                  controller.disposed ||
+                  isPlayingRef.current ||
+                  getBaseFrameId(currentFrameIdRef.current) !== controller.targetFrameId ||
+                  loadedFrameKeyRef.current !== currentFrameIdRef.current
+                ) {
+                  return;
+                }
 
                 const currentCanvas = canvasRef.current;
                 if (!currentCanvas) return;
 
-                const sourceW = widthRef.current || outputWidth;
-                const sourceH = heightRef.current || outputHeight;
-                const scaleX = outputWidth / sourceW;
-                const scaleY = outputHeight / sourceH;
-
+                // Render ONLY the background color + user's drawing raster layer (`canvasRef`).
+                // Reference images, imported layers, overlays, onion skin, and UI are NEVER drawn here.
                 context.fillStyle = fillBg;
                 context.fillRect(0, 0, outputWidth, outputHeight);
                 context.drawImage(currentCanvas, 0, 0, outputWidth, outputHeight);
 
-                loadedElements.forEach(({ item, image }) => {
-                  if (!image) return;
-                  const pivotX = item.pivotX ?? 0.5;
-                  const pivotY = item.pivotY ?? 0.5;
-                  const naturalWidth = image.naturalWidth || image.width || item.width;
-                  const naturalHeight = image.naturalHeight || image.height || item.height;
-                  const containScale = Math.min(item.width / naturalWidth, item.height / naturalHeight);
-                  const drawWidth = naturalWidth * containScale;
-                  const drawHeight = naturalHeight * containScale;
-                  const offsetX = (item.width - drawWidth) / 2;
-                  const offsetY = (item.height - drawHeight) / 2;
-
-                  context.save();
-                  context.scale(scaleX, scaleY);
-                  context.globalAlpha = Math.max(0, Math.min(1, item.opacity ?? 1));
-                  context.translate(item.x + pivotX * item.width, item.y + pivotY * item.height);
-                  context.rotate(((item.rotation || 0) * Math.PI) / 180);
-                  context.drawImage(
-                    image,
-                    -pivotX * item.width + offsetX,
-                    -pivotY * item.height + offsetY,
-                    drawWidth,
-                    drawHeight
-                  );
-                  context.restore();
-                });
-
-                const sourceHash = sampleCtx ? hashCanvasSample(currentCanvas, sampleCtx) : null;
-                const compositeHash = sampleCtx ? hashCanvasSample(output, sampleCtx) : null;
-                const fullSig = compositeHash ? `${compositeHash}|${layerSig}` : null;
-
-                if (!force && fullSig && fullSig === controller.lastSignature) {
-                  controller.lastLayerSignature = layerSig;
-                  controller.lastSourceHash = sourceHash;
-                  return;
-                }
-
                 const blob = await encodeCanvasBlob(output);
                 if (controller.disposed) return;
+
+                // Final safety check: reject snapshot if frame changed while encoding blob.
+                if (getBaseFrameId(currentFrameIdRef.current) !== controller.targetFrameId) {
+                  return;
+                }
 
                 const elapsedMs = controller.getElapsedMs();
                 const seq = controller.nextSeq;
                 controller.nextSeq += 1;
                 controller.lastTimestampMs = elapsedMs;
                 controller.lastSignature = fullSig;
-                controller.lastLayerSignature = layerSig;
                 controller.lastSourceHash = sourceHash;
 
                 // Queue progressive IndexedDB write sequentially so seq ordering stays intact.

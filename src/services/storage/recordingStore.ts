@@ -8,6 +8,9 @@ export interface RecordingSession {
   width: number;
   height: number;
   backgroundColor: string;
+  /** The exact frame ID whose drawing layer is recorded; switching to other frames (e.g. reference) never enters the video. */
+  sourceFrameId?: string;
+  sourceSceneId?: string;
   startedAt: number;
   lastUpdatedAt: number;
   elapsedMs: number;
@@ -115,6 +118,8 @@ export async function createRecordingSession(params: {
   width: number;
   height: number;
   backgroundColor: string;
+  sourceFrameId?: string;
+  sourceSceneId?: string;
 }): Promise<RecordingSession> {
   const db = await openRecordingDb();
   const now = Date.now();
@@ -126,6 +131,8 @@ export async function createRecordingSession(params: {
     width: Math.max(2, params.width + (params.width % 2)),
     height: Math.max(2, params.height + (params.height % 2)),
     backgroundColor: params.backgroundColor,
+    sourceFrameId: params.sourceFrameId,
+    sourceSceneId: params.sourceSceneId,
     startedAt: now,
     lastUpdatedAt: now,
     elapsedMs: 0,

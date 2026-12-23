@@ -1169,6 +1169,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           width: encoderSupport.width,
           height: encoderSupport.height,
           backgroundColor: activeScene.backgroundColor,
+          sourceFrameId: activeFrame.id,
+          sourceSceneId: activeScene.id,
         });
         const started = await canvasHandleRef.current?.startCleanRecording(created, false);
         if (!started) {
@@ -1180,7 +1182,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         setRecordingStats({ elapsedMs: 0, snapshotCount: 1 });
         setRecordingPhase('recording');
         setRecordingProgress(null);
-        showToast('Gravação do processo iniciada. Cada traço é salvo localmente durante o desenho.');
+        showToast('Gravação iniciada (somente a camada deste desenho). Referências não entram no vídeo.');
       } catch (err) {
         if (created) {
           await deleteRecordingSession(created.id).catch(() => {});
@@ -1192,7 +1194,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         );
       }
     },
-    [activeScene.backgroundColor, draft.height, draft.id, draft.title, draft.width, recoverableSession?.id, recordingSession?.id, showToast]
+    [activeFrame.id, activeScene.backgroundColor, activeScene.id, draft.height, draft.id, draft.title, draft.width, recoverableSession?.id, recordingSession?.id, showToast]
   );
 
   const handleRequestStartRecording = useCallback(() => {
@@ -2167,12 +2169,22 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               {recordingPhase === 'recording' ? (
                 <button
                   type="button"
+                  title={
+                    recordingSession?.sourceFrameId && activeFrame.id !== recordingSession.sourceFrameId
+                      ? 'Gravando apenas o quadro do desenho — este quadro (referência) não entra no vídeo.'
+                      : 'Gravando somente a camada deste desenho.'
+                  }
                   onClick={() => void handleFinalizeRecording()}
                   className="min-h-[44px] px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap"
                 >
                   <span className="h-2.5 w-2.5 rounded-full bg-white animate-pulse shrink-0" />
                   <span className="font-mono-nums">{formatRecordingDuration(recordingStats.elapsedMs)}</span>
                   <span className="hidden sm:inline font-mono-nums opacity-80">· {recordingStats.snapshotCount}q</span>
+                  {recordingSession?.sourceFrameId && activeFrame.id !== recordingSession.sourceFrameId && (
+                    <span className="px-1.5 py-0.5 rounded bg-black/25 text-[10px] font-medium">
+                      só desenho
+                    </span>
+                  )}
                   <Square className="h-3.5 w-3.5 fill-current shrink-0" />
                   <span>Finalizar</span>
                 </button>
