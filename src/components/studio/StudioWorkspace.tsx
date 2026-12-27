@@ -3,12 +3,14 @@ import {
   ArrowLeft,
   Scissors,
   Bot,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Circle,
   Copy,
+  Feather,
   Download,
   Eraser,
   Eye,
@@ -39,6 +41,7 @@ import {
   RotateCcw,
   Save,
   SlidersHorizontal,
+  Spline,
   Square,
   Trash2,
   Triangle,
@@ -71,6 +74,14 @@ import {
   sanitizeFilename,
 } from '../../utils/exporters';
 import { DrawingCanvas, DrawingCanvasHandle } from './DrawingCanvas';
+import {
+  BezierUiSummary,
+  ULTRA_FINE_DEFAULT,
+  ULTRA_FINE_MAX,
+  ULTRA_FINE_MIN,
+  ULTRA_FINE_PRESETS,
+  ULTRA_FINE_STEP,
+} from './bezierHelpers';
 import { ColorBrushSheet, StudioActionsSheet } from './StudioControlsModal';
 import { CreativeAssistantPanel } from './CreativeAssistantPanel';
 import { CutoutStudio } from './CutoutStudio';
@@ -118,6 +129,7 @@ const TOOL_ITEMS: { id: DrawingTool; label: string; icon: React.ComponentType<{ 
   { id: 'select', label: 'Selecionar / mover', icon: Move },
   { id: 'brush', label: 'Pincel', icon: Brush },
   { id: 'pencil', label: 'Lápis', icon: Pencil },
+  { id: 'ultraFinePencil', label: 'Lápis Ultrafino', icon: Feather },
   { id: 'coloredPencil', label: 'Lápis de cor', icon: PencilLine },
   { id: 'crayon', label: 'Giz de cera', icon: Palette },
   { id: 'spray', label: 'Spray', icon: SprayCan },
@@ -128,6 +140,7 @@ const TOOL_ITEMS: { id: DrawingTool; label: string; icon: React.ComponentType<{ 
   { id: 'marker', label: 'Marcador', icon: Highlighter },
   { id: 'eraser', label: 'Borracha', icon: Eraser },
   { id: 'fill', label: 'Preencher', icon: PaintBucket },
+  { id: 'bezier', label: 'Caneta Bézier', icon: Spline },
   { id: 'line', label: 'Linha', icon: Minus },
   { id: 'rect', label: 'Retângulo', icon: Square },
   { id: 'circle', label: 'Círculo', icon: Circle },
@@ -153,6 +166,12 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [canvasRevision, setCanvasRevision] = useState(0);
   const [color, setColor] = useState<string>(preferences.recentColors[0] || '#2563EB');
   const [strokeSize, setStrokeSize] = useState<number>(8);
+  const [ultraFineSize, setUltraFineSize] = useState<number>(ULTRA_FINE_DEFAULT);
+  const [bezierState, setBezierState] = useState<BezierUiSummary>({
+    nodeCount: 0,
+    closed: false,
+    filled: false,
+  });
   const [opacity, setOpacity] = useState<number>(1);
 
   const [canUndo, setCanUndo] = useState(false);
@@ -663,7 +682,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const activateTool = async (nextTool: DrawingTool) => {
     const toolsThatPaintOnTheWholeArtwork: DrawingTool[] = [
-      'brush', 'pencil', 'coloredPencil', 'crayon', 'spray', 'charcoal', 'softBrush', 'watercolor', 'paintBrush', 'marker', 'eraser', 'fill', 'line', 'rect', 'circle', 'triangle', 'eyedropper',
+      'brush', 'pencil', 'ultraFinePencil', 'coloredPencil', 'crayon', 'spray', 'charcoal', 'softBrush', 'watercolor', 'paintBrush', 'marker', 'eraser', 'fill', 'bezier', 'line', 'rect', 'circle', 'triangle', 'eyedropper',
     ];
     if (toolsThatPaintOnTheWholeArtwork.includes(nextTool) && sceneElements.length > 0) {
       try {
@@ -1647,6 +1666,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               tool={tool}
               color={color}
               strokeSize={strokeSize}
+              ultraFineSize={ultraFineSize}
               opacity={opacity}
               isPlaying={isPlaying}
               onFrameChange={handleFrameDataChange}
@@ -1660,6 +1680,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 setCanRedo(r);
               }}
               onZoomChange={setZoomPercent}
+              onBezierStateChange={setBezierState}
               onRecordingStatsChange={(stats) => setRecordingStats(stats)}
               onRecordingError={(msg) => {
                 setRecordingError(msg);
@@ -1830,6 +1851,139 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               </div>
             )}
 
+            {tool === 'ultraFinePencil' && (
+              <div className="absolute bottom-16 left-1/2 z-20 -translate-x-1/2 max-w-[96%] rounded-2xl border border-blue-400/40 bg-[#0D1428]/95 backdrop-blur-md px-3 py-2 shadow-xl flex flex-wrap items-center justify-center gap-2.5">
+                <div className="flex items-center gap-2 text-xs text-slate-200">
+                  <Feather className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  <span className="font-semibold whitespace-nowrap">Ultrafino</span>
+                  <span className="font-mono-nums text-blue-300 w-11 text-right">
+                    {ultraFineSize.toFixed(1)} px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Espessura do Lápis Ultrafino"
+                  min={ULTRA_FINE_MIN}
+                  max={ULTRA_FINE_MAX}
+                  step={ULTRA_FINE_STEP}
+                  value={ultraFineSize}
+                  onChange={(e) => setUltraFineSize(Number(e.target.value))}
+                  className="w-28 sm:w-36 accent-blue-500 cursor-pointer"
+                />
+                <div className="flex items-center gap-1">
+                  {ULTRA_FINE_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setUltraFineSize(preset)}
+                      className={`min-h-[32px] min-w-[34px] px-1.5 rounded-lg text-[11px] font-mono-nums border transition-colors ${
+                        Math.abs(ultraFineSize - preset) < 0.05
+                          ? 'border-blue-400 bg-blue-600 text-white'
+                          : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {preset.toFixed(1)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {tool === 'bezier' && (
+              <div className="absolute bottom-16 left-1/2 z-20 -translate-x-1/2 max-w-[96%] rounded-2xl border border-blue-400/40 bg-[#0D1428]/95 backdrop-blur-md px-2.5 py-2 shadow-xl space-y-1.5">
+                {bezierState.nodeCount === 0 && (
+                  <p className="text-[11px] text-center text-slate-300 px-1">
+                    Caneta Bézier: toque para criar pontos, arraste para curvar e dê duplo toque no último ponto para confirmar.
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setColorSheetOpen(true)}
+                    title="Cor e espessura do traço"
+                    aria-label="Cor e espessura do traço"
+                    className="min-h-[38px] px-2.5 rounded-xl border border-slate-700 bg-slate-900 hover:border-blue-400 flex items-center gap-1.5 text-xs text-slate-200"
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-white/40 shrink-0"
+                      style={{ backgroundColor: color }}
+                    />
+                    <span className="font-mono-nums">{strokeSize}px</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!bezierState.closed}
+                    onClick={() => canvasHandleRef.current?.toggleFillBezierPath()}
+                    title={
+                      bezierState.closed
+                        ? 'Alternar contorno ou preenchimento'
+                        : 'Feche o caminho para preencher'
+                    }
+                    className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1 transition-colors disabled:opacity-40 ${
+                      bezierState.filled
+                        ? 'border-violet-400 bg-violet-600 text-white'
+                        : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    <PaintBucket className="w-3.5 h-3.5" />
+                    <span>{bezierState.filled ? 'Preenchido' : 'Contorno'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={bezierState.nodeCount === 0}
+                    onClick={() => canvasHandleRef.current?.undoBezierPoint()}
+                    title="Desfazer último ponto"
+                    aria-label="Desfazer último ponto"
+                    className="min-h-[38px] px-2.5 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-xs font-medium text-slate-200 flex items-center gap-1"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Ponto</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={bezierState.nodeCount < 3}
+                    onClick={() => canvasHandleRef.current?.toggleCloseBezierPath()}
+                    title={bezierState.closed ? 'Abrir caminho' : 'Fechar caminho'}
+                    className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-medium transition-colors disabled:opacity-40 ${
+                      bezierState.closed
+                        ? 'border-emerald-400 bg-emerald-600/20 text-emerald-200'
+                        : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    {bezierState.closed ? 'Abrir' : 'Fechar'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={bezierState.nodeCount < 2}
+                    onClick={() => {
+                      canvasHandleRef.current?.confirmBezierPath();
+                    }}
+                    title="Confirmar e finalizar caminho"
+                    className="min-h-[38px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-xs font-semibold text-white flex items-center gap-1"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Confirmar</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={bezierState.nodeCount === 0}
+                    onClick={() => canvasHandleRef.current?.cancelBezierPath()}
+                    title="Cancelar caminho"
+                    aria-label="Cancelar caminho"
+                    className="min-h-[38px] px-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-40 text-xs font-medium text-rose-200 flex items-center gap-1"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Cancelar</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Floating Mobile Zoom & View Controls */}
             <div className="sm:hidden absolute top-3 right-3 flex items-center gap-1 bg-[#0D1428]/90 backdrop-blur-md border border-slate-800 rounded-xl p-1">
               <button
@@ -1879,7 +2033,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 className="w-5 h-5 rounded-full border border-white/40"
                 style={{ backgroundColor: color }}
               />
-              <span className="font-mono-nums text-xs text-slate-200">{strokeSize}px</span>
+              <span className="font-mono-nums text-xs text-slate-200">
+                {tool === 'ultraFinePencil' ? `${ultraFineSize.toFixed(1)}px` : `${strokeSize}px`}
+              </span>
             </button>
 
             <div className="flex-1 flex items-center gap-1 overflow-x-auto studio-scroll">
@@ -1952,18 +2108,38 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           </div>
 
           <div className="space-y-2 pt-3 border-t border-slate-800/80">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-300">Espessura</span>
-              <span className="font-mono-nums text-blue-400">{strokeSize} px</span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={48}
-              value={strokeSize}
-              onChange={(e) => setStrokeSize(Number(e.target.value))}
-              className="w-full accent-blue-600 cursor-pointer"
-            />
+            {tool === 'ultraFinePencil' ? (
+              <>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-300">Espessura ultrafina</span>
+                  <span className="font-mono-nums text-blue-400">{ultraFineSize.toFixed(1)} px</span>
+                </div>
+                <input
+                  type="range"
+                  min={ULTRA_FINE_MIN}
+                  max={ULTRA_FINE_MAX}
+                  step={ULTRA_FINE_STEP}
+                  value={ultraFineSize}
+                  onChange={(e) => setUltraFineSize(Number(e.target.value))}
+                  className="w-full accent-blue-600 cursor-pointer"
+                />
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-300">Espessura</span>
+                  <span className="font-mono-nums text-blue-400">{strokeSize} px</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={48}
+                  value={strokeSize}
+                  onChange={(e) => setStrokeSize(Number(e.target.value))}
+                  className="w-full accent-blue-600 cursor-pointer"
+                />
+              </>
+            )}
           </div>
 
           <div className="space-y-2 pt-3 border-t border-slate-800/80">
@@ -2435,6 +2611,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         recentColors={preferences.recentColors}
         strokeSize={strokeSize}
         onStrokeSizeChange={setStrokeSize}
+        isUltraFine={tool === 'ultraFinePencil'}
+        ultraFineSize={ultraFineSize}
+        onUltraFineSizeChange={setUltraFineSize}
         opacity={opacity}
         onOpacityChange={setOpacity}
         backgroundColor={activeScene.backgroundColor}

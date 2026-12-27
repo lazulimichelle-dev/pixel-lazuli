@@ -7,6 +7,25 @@ import {
   updateRecordingSession,
 } from '../../services/storage/recordingStore';
 import { normalizeEvenDimensions } from '../../utils/mp4Builder';
+import {
+  BezierHandleKind,
+  BezierPathState,
+  BezierUiSummary,
+  computeMirroredHandles,
+  computeUltraFineWidth,
+  createBezierNode,
+  EMPTY_BEZIER_STATE,
+  hitTestBezierAnchor,
+  hitTestBezierHandle,
+  rasterizeBezierPath,
+  renderBezierPreview,
+  summarizeBezierState,
+  toggleBezierClosed,
+  toggleBezierFilled,
+  translateBezierNode,
+  ULTRA_FINE_DEFAULT,
+  undoLastBezierNode,
+} from './bezierHelpers';
 
 export interface DrawingCanvasHandle {
   undo: () => void;
@@ -19,6 +38,11 @@ export interface DrawingCanvasHandle {
   startCleanRecording: (session: RecordingSession, resume?: boolean) => Promise<boolean>;
   pauseCleanRecording: () => Promise<{ elapsedMs: number; snapshotCount: number } | null>;
   getRecordingStats: () => { active: boolean; elapsedMs: number; snapshotCount: number };
+  undoBezierPoint: () => void;
+  toggleCloseBezierPath: () => void;
+  toggleFillBezierPath: () => void;
+  confirmBezierPath: () => boolean;
+  cancelBezierPath: () => void;
 }
 
 interface DrawingCanvasProps {
@@ -42,6 +66,7 @@ interface DrawingCanvasProps {
   tool: DrawingTool;
   color: string;
   strokeSize: number;
+  ultraFineSize?: number;
   stabilizer?: number;
   opacity: number;
   isPlaying: boolean;
@@ -49,6 +74,7 @@ interface DrawingCanvasProps {
   onPickColor: (hex: string) => void;
   onHistoryStateChange: (canUndo: boolean, canRedo: boolean) => void;
   onZoomChange: (zoomPercent: number) => void;
+  onBezierStateChange?: (summary: BezierUiSummary) => void;
   onRecordingStatsChange?: (stats: { elapsedMs: number; snapshotCount: number }) => void;
   onRecordingError?: (message: string) => void;
 }
@@ -193,6 +219,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       tool,
       color,
       strokeSize,
+      ultraFineSize = ULTRA_FINE_DEFAULT,
       stabilizer = 25,
       opacity,
       isPlaying,
@@ -200,6 +227,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       onPickColor,
       onHistoryStateChange,
       onZoomChange,
+      onBezierStateChange,
       onRecordingStatsChange,
       onRecordingError,
     },
@@ -273,6 +301,60 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const dragElementRef = useRef<{ pointerId: number; id: string; lastX: number; lastY: number } | null>(null);
     const elementPinchStartRef = useRef<{ id: string; dist: number; midX: number; midY: number; x: number; y: number; width: number; height: number; rotation: number; angle: number } | null>(null);
     const rigDragRef = useRef<{ pointerId: number; id: string; pivotX: number; pivotY: number; startAngle: number; startRotation: number } | null>(null);
+    const lastPointerTypeRef = useRef<string>('touch');
+    const bezierStateRef = useRef<BezierPathState>(EMPTY_BEZIER_STATE);
+    const bezierDragRef = useRef<{
+      pointerId: number;
+      mode: 'create' | 'anchor' | 'handle';
+      nodeIndex: number;
+      handleKind?: BezierHandleKind;
+      startX: number;
+      startY: number;
+      moved: boolean;
+    } | null>(null);
+    const lastTapLastAnchorRef = useRef<{ time: number; x: number; y: number } | null>(null);
+    const onBezierStateChangeRef = useRef(onBezierStateChange);
+    onBezierStateChangeRef.current = onBezierStateChange;
+
+    const getUiScale = useCallback(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return 1 / Math.max(0.2, zoom);
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return 1 / Math.max(0.2, zoom);
+      return Math.max(width / rect.width, height / rect.height);
+    }, [width, height, zoom]);
+
+    const redrawBezierPreview = useCallback(() => {
+      const preview = previewCanvasRef.current;
+      const pCtx = preview?.getContext('2d');
+      if (!pCtx) return;
+      renderBezierPreview(
+        pCtx,
+        width,
+        height,
+        bezierStateRef.current,
+        { color, strokeSize, opacity },
+        getUiScale()
+      );
+    }, [width, height, color, strokeSize, opacity, getUiScale]);
+
+    const updateBezierState = useCallback(
+      (next: BezierPathState) => {
+        bezierStateRef.current = next;
+        onBezierStateChangeRef.current?.(summarizeBezierState(next));
+        redrawBezierPreview();
+      },
+      [redrawBezierPreview]
+    );
+
+    const clearBezierPathState = useCallback(() => {
+      bezierDragRef.current = null;
+      lastTapLastAnchorRef.current = null;
+      bezierStateRef.current = EMPTY_BEZIER_STATE;
+      onBezierStateChangeRef.current?.(summarizeBezierState(EMPTY_BEZIER_STATE));
+      const pCtx = previewCanvasRef.current?.getContext('2d');
+      pCtx?.clearRect(0, 0, width, height);
+    }, [width, height]);
 
     const emitHistoryFlags = useCallback(() => {
       onHistoryStateChange(
@@ -413,6 +495,37 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         void active.capture(false);
       }, 280);
     }, [frameId]);
+
+    // Clear active Bézier preview safely when leaving the tool or switching frames.
+    useEffect(() => {
+      if (tool !== 'bezier') {
+        if (bezierStateRef.current.nodes.length > 0 || bezierDragRef.current) {
+          clearBezierPathState();
+        }
+        return;
+      }
+      redrawBezierPreview();
+    }, [tool, color, strokeSize, opacity, zoom, redrawBezierPreview, clearBezierPathState]);
+
+    useEffect(() => {
+      if (bezierStateRef.current.nodes.length > 0 || bezierDragRef.current) {
+        clearBezierPathState();
+      }
+    }, [frameId, clearBezierPathState]);
+
+    const confirmBezierPathInternal = useCallback(() => {
+      const current = bezierStateRef.current;
+      if (current.nodes.length < 2) return false;
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return false;
+      const drew = rasterizeBezierPath(ctx, current, { color, strokeSize, opacity });
+      if (!drew) return false;
+      clearBezierPathState();
+      pushHistory(ctx.getImageData(0, 0, width, height));
+      commitCurrentCanvas();
+      return true;
+    }, [color, strokeSize, opacity, width, height, clearBezierPathState, pushHistory, commitCurrentCanvas]);
 
     useImperativeHandle(
       ref,
@@ -779,8 +892,36 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             snapshotCount: active.savedCount,
           };
         },
+
+        undoBezierPoint: () => {
+          lastTapLastAnchorRef.current = null;
+          updateBezierState(undoLastBezierNode(bezierStateRef.current));
+        },
+        toggleCloseBezierPath: () => {
+          lastTapLastAnchorRef.current = null;
+          updateBezierState(toggleBezierClosed(bezierStateRef.current));
+        },
+        toggleFillBezierPath: () => {
+          updateBezierState(toggleBezierFilled(bezierStateRef.current));
+        },
+        confirmBezierPath: () => confirmBezierPathInternal(),
+        cancelBezierPath: () => {
+          clearBezierPathState();
+        },
       }),
-      [width, height, frameImageDataUrl, commitCurrentCanvas, emitHistoryFlags, pushHistory, fitCanvasToContainer, onZoomChange]
+      [
+        width,
+        height,
+        frameImageDataUrl,
+        commitCurrentCanvas,
+        emitHistoryFlags,
+        pushHistory,
+        fitCanvasToContainer,
+        onZoomChange,
+        updateBezierState,
+        confirmBezierPathInternal,
+        clearBezierPathState,
+      ]
     );
 
     const clientToCanvasPoint = (clientX: number, clientY: number, pressure: number): Point => {
@@ -971,6 +1112,17 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         ctx.globalAlpha = opacity;
         ctx.lineWidth = Math.max(2, strokeSize * 1.8);
         tracePath();
+      } else if (activeTool === 'ultraFinePencil') {
+        const latestPressure = stablePoints[stablePoints.length - 1].pressure;
+        ctx.globalAlpha = opacity;
+        ctx.lineWidth = computeUltraFineWidth(ultraFineSize, latestPressure, lastPointerTypeRef.current);
+        if (stablePoints.length === 1) {
+          ctx.beginPath();
+          ctx.arc(stablePoints[0].x, stablePoints[0].y, Math.max(0.35, ctx.lineWidth / 2), 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          tracePath();
+        }
       } else {
         const latestPressure = stablePoints[stablePoints.length - 1].pressure;
         applyStrokeStyle(ctx, activeTool, latestPressure);
@@ -997,6 +1149,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         // Continue drawing even if the browser cannot capture this pointer.
       }
       pointersRef.current.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+      lastPointerTypeRef.current = e.pointerType || 'touch';
 
       // Two fingers on a selected object transform that object, not the paper.
       if (pointersRef.current.size === 2) {
@@ -1008,6 +1161,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           isDrawingRef.current = false;
           pointsRef.current = [];
         }
+        // Keep active Bézier path nodes intact when zooming/panning with two fingers.
+        bezierDragRef.current = null;
         dragElementRef.current = null;
         const [p1, p2] = Array.from(pointersRef.current.values());
         const dist = Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
@@ -1123,6 +1278,73 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         return;
       }
 
+      if (tool === 'bezier') {
+        const uiScale = getUiScale();
+        const current = bezierStateRef.current;
+        const handleHitRadius = Math.max(12, 22 * uiScale);
+        const anchorHitRadius = Math.max(12, 20 * uiScale);
+
+        // 1. Prioritize dragging directional handles.
+        const handleHit = hitTestBezierHandle(current.nodes, pt, handleHitRadius);
+        if (handleHit) {
+          lastTapLastAnchorRef.current = null;
+          bezierDragRef.current = {
+            pointerId: e.pointerId,
+            mode: 'handle',
+            nodeIndex: handleHit.nodeIndex,
+            handleKind: handleHit.kind,
+            startX: pt.x,
+            startY: pt.y,
+            moved: false,
+          };
+          return;
+        }
+
+        // 2. Check existing anchor points (double-tap last confirms, tap first closes, drag moves).
+        const anchorHit = hitTestBezierAnchor(current.nodes, pt, anchorHitRadius);
+        if (anchorHit !== null) {
+          const lastIdx = current.nodes.length - 1;
+          if (anchorHit === lastIdx && current.nodes.length >= 2) {
+            const now = Date.now();
+            const prevTap = lastTapLastAnchorRef.current;
+            if (
+              prevTap &&
+              now - prevTap.time <= 420 &&
+              Math.hypot(pt.x - prevTap.x, pt.y - prevTap.y) <= anchorHitRadius * 1.4
+            ) {
+              confirmBezierPathInternal();
+              return;
+            }
+          }
+          bezierDragRef.current = {
+            pointerId: e.pointerId,
+            mode: 'anchor',
+            nodeIndex: anchorHit,
+            startX: pt.x,
+            startY: pt.y,
+            moved: false,
+          };
+          return;
+        }
+
+        // 3. Tap empty area: append a new anchor if path is still open.
+        lastTapLastAnchorRef.current = null;
+        if (!current.closed) {
+          const newNode = createBezierNode(pt.x, pt.y);
+          const nextNodes = [...current.nodes, newNode];
+          updateBezierState({ ...current, nodes: nextNodes });
+          bezierDragRef.current = {
+            pointerId: e.pointerId,
+            mode: 'create',
+            nodeIndex: nextNodes.length - 1,
+            startX: pt.x,
+            startY: pt.y,
+            moved: false,
+          };
+        }
+        return;
+      }
+
       snapshotBeforeStrokeRef.current = ctx.getImageData(0, 0, width, height);
       isDrawingRef.current = true;
 
@@ -1203,6 +1425,41 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         return;
       }
 
+      if (bezierDragRef.current?.pointerId === e.pointerId) {
+        const drag = bezierDragRef.current;
+        const pt = clientToCanvasPoint(e.clientX, e.clientY, 0.5);
+        const uiScale = getUiScale();
+        const dist = Math.hypot(pt.x - drag.startX, pt.y - drag.startY);
+        if (dist > 4 * uiScale) {
+          drag.moved = true;
+        }
+        const current = bezierStateRef.current;
+        const target = current.nodes[drag.nodeIndex];
+        if (!target) return;
+
+        const nextNodes = [...current.nodes];
+        if (drag.mode === 'create') {
+          if (drag.moved) {
+            const { inHandle, outHandle } = computeMirroredHandles(target, pt);
+            nextNodes[drag.nodeIndex] = { ...target, inHandle, outHandle };
+            updateBezierState({ ...current, nodes: nextNodes });
+          }
+        } else if (drag.mode === 'anchor') {
+          if (drag.moved) {
+            lastTapLastAnchorRef.current = null;
+            nextNodes[drag.nodeIndex] = translateBezierNode(target, pt.x, pt.y);
+            updateBezierState({ ...current, nodes: nextNodes });
+          }
+        } else if (drag.mode === 'handle' && drag.handleKind) {
+          nextNodes[drag.nodeIndex] =
+            drag.handleKind === 'out'
+              ? { ...target, outHandle: { x: pt.x, y: pt.y } }
+              : { ...target, inHandle: { x: pt.x, y: pt.y } };
+          updateBezierState({ ...current, nodes: nextNodes });
+        }
+        return;
+      }
+
       if (!isDrawingRef.current || isPlaying) return;
 
       const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
@@ -1249,6 +1506,23 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         return;
       }
 
+      if (bezierDragRef.current?.pointerId === e.pointerId) {
+        const drag = bezierDragRef.current;
+        bezierDragRef.current = null;
+        const current = bezierStateRef.current;
+        if (drag.mode === 'anchor' && !drag.moved) {
+          const lastIdx = current.nodes.length - 1;
+          if (drag.nodeIndex === 0 && current.nodes.length >= 3 && !current.closed) {
+            lastTapLastAnchorRef.current = null;
+            updateBezierState({ ...current, closed: true });
+          } else if (drag.nodeIndex === lastIdx && current.nodes.length >= 2) {
+            const node = current.nodes[lastIdx];
+            lastTapLastAnchorRef.current = { time: Date.now(), x: node.x, y: node.y };
+          }
+        }
+        return;
+      }
+
       if (!isDrawingRef.current) return;
       isDrawingRef.current = false;
 
@@ -1283,12 +1557,15 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       elementPinchStartRef.current = null;
       rigDragRef.current = null;
       dragElementRef.current = null;
+      bezierDragRef.current = null;
       isDrawingRef.current = false;
       isPanningRef.current = false;
       pointsRef.current = [];
       shapeStartRef.current = null;
-      const preview = previewCanvasRef.current?.getContext('2d');
-      preview?.clearRect(0, 0, width, height);
+      if (tool !== 'bezier') {
+        const preview = previewCanvasRef.current?.getContext('2d');
+        preview?.clearRect(0, 0, width, height);
+      }
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d', { willReadFrequently: true });
       if (ctx && snapshotBeforeStrokeRef.current) {

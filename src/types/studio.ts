@@ -26,7 +26,9 @@ export type DrawingTool =
   | 'charcoal'
   | 'softBrush'
   | 'watercolor'
-  | 'paintBrush';
+  | 'paintBrush'
+  | 'ultraFinePencil'
+  | 'bezier';
 
 export interface CanvasLayerData {
   id: string;

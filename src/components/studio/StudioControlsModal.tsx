@@ -3,6 +3,13 @@ import { Check, Lock, Sparkles, Upload, X } from 'lucide-react';
 import { ArtworkMode, StudioProject } from '../../types/studio';
 import { futureCreativeAssistant } from '../../services/futureIntegrations';
 import { getRiggedTemplatePreview, RIGGED_CHARACTER_TEMPLATES } from '../../utils/riggedCharacterTemplates';
+import {
+  ULTRA_FINE_DEFAULT,
+  ULTRA_FINE_MAX,
+  ULTRA_FINE_MIN,
+  ULTRA_FINE_PRESETS,
+  ULTRA_FINE_STEP,
+} from './bezierHelpers';
 
 export const STUDIO_SWATCHES = [
   '#0F172A',
@@ -50,6 +57,9 @@ interface ColorBrushSheetProps {
   recentColors: string[];
   strokeSize: number;
   onStrokeSizeChange: (size: number) => void;
+  isUltraFine?: boolean;
+  ultraFineSize?: number;
+  onUltraFineSizeChange?: (size: number) => void;
   opacity: number;
   onOpacityChange: (op: number) => void;
   backgroundColor: string;
@@ -64,6 +74,9 @@ export const ColorBrushSheet: React.FC<ColorBrushSheetProps> = ({
   recentColors,
   strokeSize,
   onStrokeSizeChange,
+  isUltraFine = false,
+  ultraFineSize = ULTRA_FINE_DEFAULT,
+  onUltraFineSizeChange,
   opacity,
   onOpacityChange,
   backgroundColor,
@@ -102,42 +115,85 @@ export const ColorBrushSheet: React.FC<ColorBrushSheetProps> = ({
         </div>
 
         {/* Espessura */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between text-sm">
-            <span className="font-medium text-slate-700 dark:text-slate-300">Espessura do traço</span>
-            <span className="font-mono-nums text-xs text-blue-600 dark:text-blue-400">{strokeSize} px</span>
+        {isUltraFine && onUltraFineSizeChange ? (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-sm">
+              <span className="font-medium text-slate-700 dark:text-slate-300">Espessura ultrafina</span>
+              <span className="font-mono-nums text-xs text-blue-600 dark:text-blue-400">
+                {ultraFineSize.toFixed(1)} px
+              </span>
+            </div>
+            <input
+              type="range"
+              min={ULTRA_FINE_MIN}
+              max={ULTRA_FINE_MAX}
+              step={ULTRA_FINE_STEP}
+              value={ultraFineSize}
+              onChange={(e) => onUltraFineSizeChange(Number(e.target.value))}
+              className="w-full accent-blue-600 h-2 bg-slate-200 dark:bg-slate-800 rounded-lg cursor-pointer"
+            />
+            <div className="grid grid-cols-5 gap-2 pt-1">
+              {ULTRA_FINE_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onUltraFineSizeChange(preset)}
+                  className={`min-h-[44px] rounded-xl border flex flex-col items-center justify-center gap-1 transition-colors ${
+                    Math.abs(ultraFineSize - preset) < 0.05
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                  }`}
+                >
+                  <span
+                    className="rounded-full bg-current"
+                    style={{
+                      width: `${Math.max(2, preset * 3)}px`,
+                      height: `${Math.max(2, preset * 3)}px`,
+                    }}
+                  />
+                  <span className="text-[10px] font-mono-nums">{preset.toFixed(1)}</span>
+                </button>
+              ))}
+            </div>
           </div>
-          <input
-            type="range"
-            min={1}
-            max={48}
-            value={strokeSize}
-            onChange={(e) => onStrokeSizeChange(Number(e.target.value))}
-            className="w-full accent-blue-600 h-2 bg-slate-200 dark:bg-slate-800 rounded-lg cursor-pointer"
-          />
-          <div className="grid grid-cols-5 gap-2 pt-1">
-            {[2, 6, 12, 22, 36].map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => onStrokeSizeChange(preset)}
-                className={`min-h-[44px] rounded-xl border flex items-center justify-center transition-colors ${
-                  strokeSize === preset
-                    ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-300'
-                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-                }`}
-              >
-                <span
-                  className="rounded-full bg-current"
-                  style={{
-                    width: `${Math.min(24, Math.max(4, preset * 0.7))}px`,
-                    height: `${Math.min(24, Math.max(4, preset * 0.7))}px`,
-                  }}
-                />
-              </button>
-            ))}
+        ) : (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-sm">
+              <span className="font-medium text-slate-700 dark:text-slate-300">Espessura do traço</span>
+              <span className="font-mono-nums text-xs text-blue-600 dark:text-blue-400">{strokeSize} px</span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={48}
+              value={strokeSize}
+              onChange={(e) => onStrokeSizeChange(Number(e.target.value))}
+              className="w-full accent-blue-600 h-2 bg-slate-200 dark:bg-slate-800 rounded-lg cursor-pointer"
+            />
+            <div className="grid grid-cols-5 gap-2 pt-1">
+              {[2, 6, 12, 22, 36].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onStrokeSizeChange(preset)}
+                  className={`min-h-[44px] rounded-xl border flex items-center justify-center transition-colors ${
+                    strokeSize === preset
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                  }`}
+                >
+                  <span
+                    className="rounded-full bg-current"
+                    style={{
+                      width: `${Math.min(24, Math.max(4, preset * 0.7))}px`,
+                      height: `${Math.min(24, Math.max(4, preset * 0.7))}px`,
+                    }}
+                  />
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Opacidade */}
         <div className="space-y-2">
