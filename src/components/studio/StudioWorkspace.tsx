@@ -97,7 +97,7 @@ import {
   listRecordingSnapshotHeaders,
   RecordingSession,
   requestPersistentRecordingStorage,
-  saveFinishedRecording,
+  saveFinishedRecordingChunked,
   updateRecordingSession,
 } from '../../services/storage/recordingStore';
 import {
@@ -212,6 +212,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [recordingProgress, setRecordingProgress] = useState<{ percent: number; message: string } | null>(null);
   const [recordingError, setRecordingError] = useState<string | null>(null);
   const [readyDurationSec, setReadyDurationSec] = useState<number | null>(null);
+  const [readyQualityLabel, setReadyQualityLabel] = useState<string | null>(null);
   const [confirmDiscardAction, setConfirmDiscardAction] = useState<
     'new-recording' | 'discard-current' | 'discard-recovery' | null
   >(null);
@@ -261,6 +262,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           setRecordingPhase('idle');
           setRecordingError(null);
           setReadyDurationSec(null);
+          setReadyQualityLabel(null);
           setCleanRecordingFilename('');
           setCleanRecordingUrl((prev) => {
             if (prev) URL.revokeObjectURL(prev);
@@ -289,16 +291,27 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           }
           // Ready record missing blob: fall back to snapshots so user can re-finalize safely.
           if (latest.snapshotCount > 0) {
-            setRecoverableSession({ ...latest, status: 'error' });
+            setRecoverableSession({
+              ...latest,
+              status: 'error',
+              lastError: 'O arquivo final não foi encontrado. Seus quadros continuam salvos — tente gerar de novo.',
+            });
             setRecordingSession(null);
             setRecordingPhase('idle');
             return;
           }
         } else if (latest.snapshotCount > 0) {
-          setRecoverableSession(latest);
+          const interruptedFinalizing = latest.status === 'finalizing';
+          const recoveryError = interruptedFinalizing
+            ? 'A geração anterior foi interrompida antes de concluir. Seus quadros continuam salvos!'
+            : latest.lastError || null;
+          setRecoverableSession({
+            ...latest,
+            lastError: recoveryError || undefined,
+          });
           setRecordingSession(null);
           setRecordingPhase('idle');
-          setRecordingError(latest.lastError || null);
+          setRecordingError(recoveryError);
         }
       } catch {
         // Non-fatal: IndexedDB unavailable in restricted mode.
@@ -1174,6 +1187,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         });
         setCleanRecordingFilename('');
         setReadyDurationSec(null);
+        setReadyQualityLabel(null);
         setRecoverableSession(null);
       }
 
@@ -1269,7 +1283,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
       setRecordingPhase('finalizing');
       setRecordingError(null);
-      setRecordingProgress({ percent: 1, message: 'Salvando o último quadro da gravação...' });
+      setRecordingProgress({ percent: 1, message: 'Preparando quadros...' });
       // Allow the browser to paint the progress indicator immediately on tap.
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
 
@@ -1292,7 +1306,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           lastError: undefined,
         });
 
-        setRecordingProgress({ percent: 4, message: 'Carregando quadros salvos...' });
+        setRecordingProgress({ percent: 4, message: 'Preparando quadros salvos...' });
         const headers = await listRecordingSnapshotHeaders(targetSession.id);
         if (!headers.length) {
           throw new Error(
@@ -1317,23 +1331,33 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           },
         }));
 
-        const { blob, durationSec } = await encodeTimelineToStandardMp4({
-          items,
-          totalDurationMs,
-          width: targetSession.width,
-          height: targetSession.height,
-          backgroundColor: targetSession.backgroundColor,
-          onProgress: (percent, message) => {
-            setRecordingProgress({ percent, message });
-          },
-        });
+        const { blob, chunks, totalSizeBytes, durationSec, quality } =
+          await encodeTimelineToStandardMp4({
+            items,
+            totalDurationMs,
+            width: targetSession.width,
+            height: targetSession.height,
+            backgroundColor: targetSession.backgroundColor,
+            onProgress: (percent, message) => {
+              setRecordingProgress({ percent: Math.min(94, percent), message });
+            },
+          });
 
         const filename = `${sanitizeFilename(targetSession.projectTitle || draft.title)}-processo.mp4`;
-        await saveFinishedRecording({
+        setRecordingProgress({ percent: 95, message: 'Salvando vídeo no dispositivo...' });
+        await saveFinishedRecordingChunked({
           sessionId: targetSession.id,
-          blob,
+          chunks,
+          totalSizeBytes,
           filename,
           durationSec,
+          onProgress: (written, total) => {
+            const savePct = Math.min(99, 95 + Math.round((written / Math.max(1, total)) * 4));
+            setRecordingProgress({
+              percent: savePct,
+              message: `Salvando vídeo no dispositivo... (${written}/${total})`,
+            });
+          },
         });
 
         const objectUrl = URL.createObjectURL(blob);
@@ -1343,12 +1367,18 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         });
         setCleanRecordingFilename(filename);
         setReadyDurationSec(durationSec);
+        setReadyQualityLabel(quality.label);
+        setRecordingProgress({ percent: 100, message: 'Vídeo MP4 pronto para baixar!' });
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 60));
+
         setRecordingSession({ ...targetSession, status: 'ready', elapsedMs: totalDurationMs, lastError: undefined });
         setRecordingStats({ elapsedMs: totalDurationMs, snapshotCount: headers.length });
         setRecoverableSession(null);
         setRecordingPhase('ready');
         setRecordingProgress(null);
-        showToast(`MP4 pronto (${formatRecordingDuration(durationSec * 1000)})! Toque em Baixar gravação.`);
+        showToast(
+          `MP4 pronto (${formatRecordingDuration(durationSec * 1000)} · ${quality.width}×${quality.height})! Toque em Baixar gravação.`
+        );
       } catch (error) {
         const message =
           error instanceof Error
@@ -1405,6 +1435,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     });
     setCleanRecordingFilename('');
     setReadyDurationSec(null);
+    setReadyQualityLabel(null);
     setRecordingSession(null);
     setRecordingError(null);
     setRecordingProgress(null);
@@ -2201,8 +2232,10 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           <div className="px-2 sm:px-4 py-2 border-b border-amber-500/30 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-amber-100 min-w-0">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-              <span className="truncate">
-                Gravação anterior encontrada ({formatRecordingDuration(recoverableSession.elapsedMs)} · {recoverableSession.snapshotCount} quadros salvos).
+              <span className="break-words">
+                {recoverableSession.status === 'finalizing' || recoverableSession.lastError
+                  ? `${recoverableSession.lastError || 'A geração anterior foi interrompida.'} (${formatRecordingDuration(recoverableSession.elapsedMs)} · ${recoverableSession.snapshotCount} quadros salvos)`
+                  : `Gravação anterior encontrada (${formatRecordingDuration(recoverableSession.elapsedMs)} · ${recoverableSession.snapshotCount} quadros salvos).`}
               </span>
             </div>
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -2211,8 +2244,16 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 onClick={() => void handleFinalizeRecording(recoverableSession)}
                 className="min-h-[36px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Finalizar e baixar</span>
+                {recoverableSession.status === 'finalizing' || recoverableSession.lastError ? (
+                  <RotateCw className="w-3.5 h-3.5" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {recoverableSession.status === 'finalizing' || recoverableSession.lastError
+                    ? 'Tentar gerar de novo'
+                    : 'Finalizar e baixar'}
+                </span>
               </button>
               <button
                 type="button"
@@ -2265,7 +2306,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 className="min-h-[36px] px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold flex items-center gap-1.5"
               >
                 <RotateCw className="w-3.5 h-3.5" />
-                <span>Tentar novamente</span>
+                <span>Tentar gerar de novo</span>
               </button>
               <button
                 type="button"
@@ -2286,6 +2327,11 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               <span className="font-semibold">
                 Gravação MP4 pronta
                 {readyDurationSec ? ` (${formatRecordingDuration(readyDurationSec * 1000)})` : ''}!
+                {readyQualityLabel ? (
+                  <span className="ml-1.5 font-normal text-emerald-200/90">
+                    · {readyQualityLabel}
+                  </span>
+                ) : null}
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">

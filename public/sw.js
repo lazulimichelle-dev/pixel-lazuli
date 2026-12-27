@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pixel-lazuli-shell-v4';
+const CACHE_NAME = 'pixel-lazuli-shell-v5';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/icons/pixel-lazuli.svg', '/icons/pixel-lazuli-maskable.svg'];
 
 self.addEventListener('install', (event) => {

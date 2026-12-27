@@ -36,11 +36,29 @@ export interface FinishedRecording {
   createdAt: number;
 }
 
+interface StoredExportMeta {
+  sessionId: string;
+  blob?: Blob;
+  chunkCount?: number;
+  filename: string;
+  durationSec: number;
+  sizeBytes: number;
+  createdAt: number;
+}
+
+interface StoredExportChunk {
+  id: string;
+  sessionId: string;
+  chunkIndex: number;
+  blob: Blob;
+}
+
 const DB_NAME = 'pixel_lazuli_recordings_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_SESSIONS = 'sessions';
 const STORE_SNAPSHOTS = 'snapshots';
 const STORE_EXPORTS = 'exports';
+const STORE_EXPORT_CHUNKS = 'export_chunks';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -71,6 +89,10 @@ function openRecordingDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_EXPORTS)) {
         db.createObjectStore(STORE_EXPORTS, { keyPath: 'sessionId' });
+      }
+      if (!db.objectStoreNames.contains(STORE_EXPORT_CHUNKS)) {
+        const exportChunks = db.createObjectStore(STORE_EXPORT_CHUNKS, { keyPath: 'id' });
+        exportChunks.createIndex('sessionId', 'sessionId', { unique: false });
       }
     };
 
@@ -317,58 +339,183 @@ export async function getRecordingSnapshotBlob(snapshotId: string): Promise<Reco
   });
 }
 
+export async function clearFinishedRecordingChunks(sessionId: string): Promise<void> {
+  const db = await openRecordingDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE_EXPORT_CHUNKS], 'readwrite');
+    const store = tx.objectStore(STORE_EXPORT_CHUNKS);
+    const idx = store.index('sessionId');
+    const keyReq = idx.openKeyCursor(IDBKeyRange.only(sessionId));
+    keyReq.onsuccess = () => {
+      const cursor = keyReq.result;
+      if (!cursor) return;
+      store.delete(cursor.primaryKey);
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Falha ao limpar partes antigas do vídeo.'));
+    tx.onabort = () => reject(tx.error || new Error('Limpeza das partes antigas foi interrompida.'));
+  });
+}
+
+/**
+ * Persists a finalized MP4 as small individual chunk Blobs (~1 MiB each) so Android Chrome
+ * never serializes a single giant 100+ MB Blob through IndexedDB IPC.
+ */
+export async function saveFinishedRecordingChunked(params: {
+  sessionId: string;
+  chunks: Blob[];
+  totalSizeBytes: number;
+  filename: string;
+  durationSec: number;
+  onProgress?: (written: number, total: number) => void;
+}): Promise<Omit<FinishedRecording, 'blob'>> {
+  const { sessionId, chunks, totalSizeBytes, filename, durationSec, onProgress } = params;
+  const db = await openRecordingDb();
+  await clearFinishedRecordingChunks(sessionId);
+
+  try {
+    for (let i = 0; i < chunks.length; i += 1) {
+      const chunkRecord: StoredExportChunk = {
+        id: `${sessionId}:${i}`,
+        sessionId,
+        chunkIndex: i,
+        blob: chunks[i],
+      };
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([STORE_EXPORT_CHUNKS], 'readwrite');
+        tx.objectStore(STORE_EXPORT_CHUNKS).put(chunkRecord);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () =>
+          reject(tx.error || new Error('Espaço insuficiente ou erro ao salvar parte do vídeo localmente.'));
+        tx.onabort = () =>
+          reject(tx.error || new Error('Salvamento de parte do vídeo foi interrompido.'));
+      });
+      onProgress?.(i + 1, chunks.length);
+    }
+
+    const meta: StoredExportMeta = {
+      sessionId,
+      chunkCount: chunks.length,
+      filename,
+      durationSec,
+      sizeBytes: totalSizeBytes,
+      createdAt: Date.now(),
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_EXPORTS, STORE_SESSIONS], 'readwrite');
+      tx.objectStore(STORE_EXPORTS).put(meta);
+      const getReq = tx.objectStore(STORE_SESSIONS).get(sessionId);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as RecordingSession | undefined;
+        if (!existing) return;
+        tx.objectStore(STORE_SESSIONS).put({
+          ...existing,
+          status: 'ready',
+          lastError: undefined,
+          lastUpdatedAt: Date.now(),
+        } satisfies RecordingSession);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Falha ao finalizar registro do vídeo salvo.'));
+      tx.onabort = () => reject(tx.error || new Error('Registro do vídeo finalizado foi interrompido.'));
+    });
+
+    return {
+      sessionId,
+      filename,
+      durationSec,
+      sizeBytes: totalSizeBytes,
+      createdAt: meta.createdAt,
+    };
+  } catch (err) {
+    await clearFinishedRecordingChunks(sessionId).catch(() => {});
+    throw err;
+  }
+}
+
 export async function saveFinishedRecording(params: {
   sessionId: string;
   blob: Blob;
   filename: string;
   durationSec: number;
 }): Promise<FinishedRecording> {
-  const db = await openRecordingDb();
-  const record: FinishedRecording = {
+  const CHUNK_SIZE = 1024 * 1024;
+  const chunks: Blob[] = [];
+  for (let offset = 0; offset < params.blob.size; offset += CHUNK_SIZE) {
+    chunks.push(params.blob.slice(offset, Math.min(offset + CHUNK_SIZE, params.blob.size), 'video/mp4'));
+  }
+  const saved = await saveFinishedRecordingChunked({
     sessionId: params.sessionId,
-    blob: params.blob,
+    chunks,
+    totalSizeBytes: params.blob.size,
     filename: params.filename,
     durationSec: params.durationSec,
-    sizeBytes: params.blob.size,
-    createdAt: Date.now(),
-  };
-
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([STORE_EXPORTS, STORE_SESSIONS], 'readwrite');
-    tx.objectStore(STORE_EXPORTS).put(record);
-    const getReq = tx.objectStore(STORE_SESSIONS).get(params.sessionId);
-    getReq.onsuccess = () => {
-      const existing = getReq.result as RecordingSession | undefined;
-      if (!existing) return;
-      tx.objectStore(STORE_SESSIONS).put({
-        ...existing,
-        status: 'ready',
-        lastError: undefined,
-        lastUpdatedAt: Date.now(),
-      } satisfies RecordingSession);
-    };
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('Falha ao salvar o vídeo finalizado localmente.'));
-    tx.onabort = () => reject(tx.error || new Error('Gravação do vídeo finalizado foi interrompida.'));
   });
-
-  return record;
+  return { ...saved, blob: params.blob };
 }
 
 export async function getFinishedRecording(sessionId: string): Promise<FinishedRecording | null> {
   const db = await openRecordingDb();
-  return new Promise((resolve, reject) => {
+  const meta = await new Promise<StoredExportMeta | null>((resolve, reject) => {
     const tx = db.transaction(STORE_EXPORTS, 'readonly');
     const req = tx.objectStore(STORE_EXPORTS).get(sessionId);
-    req.onsuccess = () => resolve((req.result as FinishedRecording) || null);
+    req.onsuccess = () => resolve((req.result as StoredExportMeta) || null);
     req.onerror = () => reject(req.error || new Error('Falha ao carregar vídeo finalizado.'));
   });
+  if (!meta) return null;
+
+  if (meta.chunkCount && meta.chunkCount > 0) {
+    const chunkRecords = await new Promise<StoredExportChunk[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_EXPORT_CHUNKS, 'readonly');
+      const idx = tx.objectStore(STORE_EXPORT_CHUNKS).index('sessionId');
+      const list: StoredExportChunk[] = [];
+      const req = idx.openCursor(IDBKeyRange.only(sessionId));
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        list.push(cursor.value as StoredExportChunk);
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(list);
+      tx.onerror = () => reject(tx.error || new Error('Falha ao carregar partes do vídeo finalizado.'));
+      tx.onabort = () => reject(tx.error || new Error('Leitura das partes do vídeo foi interrompida.'));
+    });
+
+    if (chunkRecords.length < meta.chunkCount) {
+      return null;
+    }
+    chunkRecords.sort((a, b) => a.chunkIndex - b.chunkIndex);
+    const assembled = new Blob(
+      chunkRecords.map((item) => item.blob),
+      { type: 'video/mp4' }
+    );
+    return {
+      sessionId: meta.sessionId,
+      blob: assembled,
+      filename: meta.filename,
+      durationSec: meta.durationSec,
+      sizeBytes: assembled.size,
+      createdAt: meta.createdAt,
+    };
+  }
+
+  if (!meta.blob || meta.blob.size <= 0) return null;
+  return {
+    sessionId: meta.sessionId,
+    blob: meta.blob,
+    filename: meta.filename,
+    durationSec: meta.durationSec,
+    sizeBytes: meta.blob.size,
+    createdAt: meta.createdAt,
+  };
 }
 
 export async function deleteRecordingSession(sessionId: string): Promise<void> {
   const db = await openRecordingDb();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([STORE_SNAPSHOTS, STORE_EXPORTS, STORE_SESSIONS], 'readwrite');
+    const tx = db.transaction([STORE_SNAPSHOTS, STORE_EXPORTS, STORE_EXPORT_CHUNKS, STORE_SESSIONS], 'readwrite');
     const snapshotsStore = tx.objectStore(STORE_SNAPSHOTS);
     const idx = snapshotsStore.index('sessionId');
     const keyReq = idx.openKeyCursor(IDBKeyRange.only(sessionId));
@@ -376,6 +523,15 @@ export async function deleteRecordingSession(sessionId: string): Promise<void> {
       const cursor = keyReq.result;
       if (!cursor) return;
       snapshotsStore.delete(cursor.primaryKey);
+      cursor.continue();
+    };
+    const exportChunksStore = tx.objectStore(STORE_EXPORT_CHUNKS);
+    const chunkIdx = exportChunksStore.index('sessionId');
+    const chunkKeyReq = chunkIdx.openKeyCursor(IDBKeyRange.only(sessionId));
+    chunkKeyReq.onsuccess = () => {
+      const cursor = chunkKeyReq.result;
+      if (!cursor) return;
+      exportChunksStore.delete(cursor.primaryKey);
       cursor.continue();
     };
     tx.objectStore(STORE_EXPORTS).delete(sessionId);

@@ -1,9 +1,10 @@
-import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import { Muxer, StreamTarget } from 'mp4-muxer';
 
 export const MP4_FPS = 30;
 export const MP4_AUDIO_SAMPLE_RATE = 48_000;
 export const MP4_AUDIO_CHANNELS = 1;
 export const MP4_AUDIO_FRAME_SAMPLES = 1_024;
+export const MP4_PAGE_SIZE = 1024 * 1024; // 1 MiB immutable Blob pages
 
 // Verified ISO/IEC 14496-3 AAC-LC 48 kHz mono silent raw access unit (SCE + TERM)
 // and matching AudioSpecificConfig (MPEG-4 Audio Object Type 2, 48 kHz, 1 channel).
@@ -33,11 +34,222 @@ export interface Mp4VerificationReport {
   topLevelBoxes: string[];
 }
 
+export interface Mp4QualityProfile {
+  width: number;
+  height: number;
+  bitrate: number;
+  reduced: boolean;
+  label: string;
+}
+
 export function normalizeEvenDimensions(width: number, height: number): { width: number; height: number } {
   return {
     width: Math.max(2, Math.round(width) & ~1),
     height: Math.max(2, Math.round(height) & ~1),
   };
+}
+
+export function detectMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true;
+  if (typeof window !== 'undefined' && navigator.maxTouchPoints > 1 && window.innerWidth <= 900) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Selects a memory-safe resolution and H.264 bitrate based on video length and device class,
+ * keeping 2D artwork crisp while preventing Android Chrome renderer OOM crashes on long recordings.
+ */
+export function selectSafeMp4Profile(params: {
+  rawWidth: number;
+  rawHeight: number;
+  durationMs: number;
+  isMobile?: boolean;
+}): Mp4QualityProfile {
+  const { rawWidth, rawHeight, durationMs } = params;
+  const isMobile = params.isMobile ?? detectMobileDevice();
+  const durationSec = Math.max(1, durationMs / 1_000);
+  const srcW = Math.max(2, Math.round(rawWidth));
+  const srcH = Math.max(2, Math.round(rawHeight));
+  const longest = Math.max(srcW, srcH);
+
+  let maxLongest: number;
+  let minBitrate: number;
+  let maxBitrate: number;
+  let bitsPerPixel: number;
+
+  if (isMobile) {
+    if (durationSec >= 600) {
+      maxLongest = 720;
+      minBitrate = 550_000;
+      maxBitrate = 850_000;
+      bitsPerPixel = 1.3;
+    } else if (durationSec >= 240) {
+      maxLongest = 854;
+      minBitrate = 700_000;
+      maxBitrate = 1_100_000;
+      bitsPerPixel = 1.5;
+    } else if (durationSec >= 90) {
+      maxLongest = 960;
+      minBitrate = 900_000;
+      maxBitrate = 1_600_000;
+      bitsPerPixel = 1.8;
+    } else {
+      maxLongest = 1280;
+      minBitrate = 1_200_000;
+      maxBitrate = 2_500_000;
+      bitsPerPixel = 2.2;
+    }
+  } else if (durationSec >= 600) {
+    maxLongest = 960;
+    minBitrate = 800_000;
+    maxBitrate = 1_500_000;
+    bitsPerPixel = 1.6;
+  } else if (durationSec >= 180) {
+    maxLongest = 1280;
+    minBitrate = 1_100_000;
+    maxBitrate = 2_400_000;
+    bitsPerPixel = 2.0;
+  } else {
+    maxLongest = 1920;
+    minBitrate = 1_800_000;
+    maxBitrate = 4_500_000;
+    bitsPerPixel = 3.0;
+  }
+
+  const scale = longest > maxLongest ? maxLongest / longest : 1;
+  const { width, height } = normalizeEvenDimensions(srcW * scale, srcH * scale);
+  const rawBitrate = Math.round(width * height * bitsPerPixel);
+  const bitrate = Math.max(minBitrate, Math.min(maxBitrate, rawBitrate));
+  const reduced = width < srcW - 1 || height < srcH - 1 || (isMobile && durationSec >= 240);
+  const mbps = (bitrate / 1_000_000).toFixed(1).replace('.', ',');
+  const label = reduced
+    ? `${width}×${height} · ${mbps} Mbps (qualidade segura para evitar travamentos)`
+    : `${width}×${height} · ${mbps} Mbps`;
+
+  return { width, height, bitrate, reduced, label };
+}
+
+/**
+ * Streaming paged MP4 writer for mp4-muxer's StreamTarget + reserved fastStart.
+ * Keeps ONLY the tiny mutable header pages (ftyp + reserved moov + mdat header) and
+ * the single active 1 MiB tail page in RAM. Every completed body page is immediately
+ * frozen into an immutable Blob part so there is NEVER a 2x/3x ArrayBuffer spike at 100%.
+ */
+export class PagedMp4Store {
+  private readonly pageSize: number;
+  private readonly mutableHeaderPages: number;
+  private mutablePages = new Map<number, Uint8Array>();
+  private frozenPages = new Map<number, Blob>();
+  private activeTailPageIndex = -1;
+  private maxPos = 0;
+
+  constructor(reservedHeaderBytes: number, pageSize = MP4_PAGE_SIZE) {
+    this.pageSize = pageSize;
+    // Keep enough header pages mutable to allow mp4-muxer to patch mdat & write moov at finalize().
+    this.mutableHeaderPages = Math.max(
+      1,
+      Math.ceil((Math.max(0, reservedHeaderBytes) + 256 * 1024) / pageSize)
+    );
+  }
+
+  private getOrCreateMutablePage(pageIndex: number): Uint8Array {
+    let page = this.mutablePages.get(pageIndex);
+    if (page) return page;
+    if (this.frozenPages.has(pageIndex)) {
+      throw new Error('O gravador tentou alterar uma parte já finalizada do vídeo MP4.');
+    }
+    page = new Uint8Array(this.pageSize);
+    this.mutablePages.set(pageIndex, page);
+    return page;
+  }
+
+  private freezePage(pageIndex: number): void {
+    if (pageIndex < this.mutableHeaderPages) return;
+    const page = this.mutablePages.get(pageIndex);
+    if (!page) return;
+    this.mutablePages.delete(pageIndex);
+    this.frozenPages.set(pageIndex, new Blob([page as unknown as BlobPart], { type: 'video/mp4' }));
+  }
+
+  write(data: Uint8Array, position: number): void {
+    if (data.byteLength === 0) return;
+    let srcOffset = 0;
+    let destPos = position;
+
+    while (srcOffset < data.byteLength) {
+      const pageIndex = Math.floor(destPos / this.pageSize);
+      const offsetInPage = destPos - pageIndex * this.pageSize;
+      const copyLen = Math.min(this.pageSize - offsetInPage, data.byteLength - srcOffset);
+
+      if (pageIndex >= this.mutableHeaderPages) {
+        if (this.activeTailPageIndex >= this.mutableHeaderPages && pageIndex > this.activeTailPageIndex) {
+          this.freezePage(this.activeTailPageIndex);
+        }
+        if (pageIndex > this.activeTailPageIndex) {
+          this.activeTailPageIndex = pageIndex;
+        }
+      }
+
+      const page = this.getOrCreateMutablePage(pageIndex);
+      page.set(data.subarray(srcOffset, srcOffset + copyLen), offsetInPage);
+
+      srcOffset += copyLen;
+      destPos += copyLen;
+    }
+
+    if (destPos > this.maxPos) {
+      this.maxPos = destPos;
+    }
+  }
+
+  getTotalBytes(): number {
+    return this.maxPos;
+  }
+
+  finalize(): { chunks: Blob[]; blob: Blob; totalSizeBytes: number } {
+    const totalSize = this.maxPos;
+    if (totalSize <= 0) {
+      this.dispose();
+      return { chunks: [], blob: new Blob([], { type: 'video/mp4' }), totalSizeBytes: 0 };
+    }
+
+    const totalPages = Math.ceil(totalSize / this.pageSize);
+    const chunks: Blob[] = [];
+
+    for (let i = 0; i < totalPages; i += 1) {
+      const pageStart = i * this.pageSize;
+      const validLen = Math.min(this.pageSize, totalSize - pageStart);
+      const frozen = this.frozenPages.get(i);
+      if (frozen) {
+        chunks.push(validLen === this.pageSize ? frozen : frozen.slice(0, validLen, 'video/mp4'));
+        this.frozenPages.delete(i);
+        continue;
+      }
+      const mutable = this.mutablePages.get(i);
+      if (mutable) {
+        const view = validLen === mutable.byteLength ? mutable : mutable.subarray(0, validLen);
+        chunks.push(new Blob([view as unknown as BlobPart], { type: 'video/mp4' }));
+        this.mutablePages.delete(i);
+        continue;
+      }
+      // Sparse untouched region inside reserved header padding -> zero bytes.
+      chunks.push(new Blob([new Uint8Array(validLen) as unknown as BlobPart], { type: 'video/mp4' }));
+    }
+
+    this.dispose();
+    const blob = new Blob(chunks, { type: 'video/mp4' });
+    return { chunks, blob, totalSizeBytes: totalSize };
+  }
+
+  dispose(): void {
+    this.mutablePages.clear();
+    this.frozenPages.clear();
+    this.activeTailPageIndex = -1;
+  }
 }
 
 export function hasWebCodecsH264(): boolean {
@@ -105,17 +317,21 @@ async function probeConfigWithTimeout(candidate: VideoEncoderConfig, timeoutMs =
 export async function findCandidateH264EncoderConfigs(
   rawWidth: number,
   rawHeight: number,
-  fps = MP4_FPS
+  fps = MP4_FPS,
+  targetBitrate?: number
 ): Promise<Array<{ config: VideoEncoderConfig; width: number; height: number }>> {
   if (!hasWebCodecsH264() || typeof VideoEncoder.isConfigSupported !== 'function') {
     return [];
   }
   const { width, height } = normalizeEvenDimensions(rawWidth, rawHeight);
-  const cacheKey = `${width}x${height}x${fps}`;
+  const bitrate =
+    targetBitrate && targetBitrate > 0
+      ? Math.round(targetBitrate)
+      : Math.max(1_200_000, Math.min(4_500_000, Math.round(width * height * 2.5)));
+  const cacheKey = `${width}x${height}x${fps}x${bitrate}`;
   const cached = encoderConfigCache.get(cacheKey);
   if (cached && cached.length > 0) return cached;
 
-  const bitrate = Math.max(1_800_000, Math.min(5_500_000, Math.round(width * height * 3.5)));
   const codecs = getCandidateAvcCodecs(width, height);
   const results: Array<{ config: VideoEncoderConfig; width: number; height: number }> = [];
   const seenKeys = new Set<string>();
@@ -168,7 +384,6 @@ export async function findCandidateH264EncoderConfigs(
         }
       }
     }
-    // Keep up to 2 distinct candidates (primary + fallback).
     if (results.length >= 2) break;
   }
 
@@ -262,6 +477,85 @@ function readAscii(view: DataView, offset: number, length: number): string {
   return text;
 }
 
+function parseMoovBuffer(view: DataView, moovStart: number, moovEnd: number): {
+  durationSec: number;
+  videoDurationSec: number;
+  audioDurationSec: number;
+  hasVideoTrack: boolean;
+  hasAudioTrack: boolean;
+} {
+  let durationSec = 0;
+  let videoDurationSec = 0;
+  let audioDurationSec = 0;
+  let hasVideoTrack = false;
+  let hasAudioTrack = false;
+  let mvhdTimescale = 1000;
+
+  let moovPos = moovStart;
+  while (moovPos + 8 <= moovEnd) {
+    let size = view.getUint32(moovPos, false);
+    const type = readAscii(view, moovPos + 4, 4);
+    if (size === 0) size = moovEnd - moovPos;
+    if (size < 8 || moovPos + size > moovEnd) break;
+
+    if (type === 'mvhd' && moovPos + 28 <= moovEnd) {
+      const version = view.getUint8(moovPos + 8);
+      if (version === 1 && moovPos + 40 <= moovEnd) {
+        mvhdTimescale = view.getUint32(moovPos + 28, false) || 1000;
+        const dur = readUint64AsNumber(view, moovPos + 32);
+        durationSec = dur / mvhdTimescale;
+      } else {
+        mvhdTimescale = view.getUint32(moovPos + 20, false) || 1000;
+        const dur = view.getUint32(moovPos + 24, false);
+        durationSec = dur / mvhdTimescale;
+      }
+    } else if (type === 'trak') {
+      let tkhdDurSec = 0;
+      let handler = '';
+      let trakPos = moovPos + 8;
+      const trakEnd = moovPos + size;
+      while (trakPos + 8 <= trakEnd) {
+        let tSize = view.getUint32(trakPos, false);
+        const tType = readAscii(view, trakPos + 4, 4);
+        if (tSize === 0) tSize = trakEnd - trakPos;
+        if (tSize < 8 || trakPos + tSize > trakEnd) break;
+        if (tType === 'tkhd' && trakPos + 32 <= trakEnd) {
+          const version = view.getUint8(trakPos + 8);
+          const dur =
+            version === 1 && trakPos + 44 <= trakEnd
+              ? readUint64AsNumber(view, trakPos + 36)
+              : view.getUint32(trakPos + 28, false);
+          tkhdDurSec = dur / (mvhdTimescale || 1000);
+        } else if (tType === 'mdia') {
+          let mdiaPos = trakPos + 8;
+          const mdiaEnd = trakPos + tSize;
+          while (mdiaPos + 8 <= mdiaEnd) {
+            let mSize = view.getUint32(mdiaPos, false);
+            const mType = readAscii(view, mdiaPos + 4, 4);
+            if (mSize === 0) mSize = mdiaEnd - mdiaPos;
+            if (mSize < 8 || mdiaPos + mSize > mdiaEnd) break;
+            if (mType === 'hdlr' && mdiaPos + 20 <= mdiaEnd) {
+              handler = readAscii(view, mdiaPos + 16, 4);
+            }
+            mdiaPos += mSize;
+          }
+        }
+        trakPos += tSize;
+      }
+      if (handler === 'vide') {
+        hasVideoTrack = true;
+        videoDurationSec = tkhdDurSec;
+      } else if (handler === 'soun') {
+        hasAudioTrack = true;
+        audioDurationSec = tkhdDurSec;
+      }
+    }
+    moovPos += size;
+  }
+
+  return { durationSec, videoDurationSec, audioDurationSec, hasVideoTrack, hasAudioTrack };
+}
+
 export function verifyMp4Container(buffer: ArrayBuffer): Mp4VerificationReport {
   const view = new DataView(buffer);
   const topLevelBoxes: string[] = [];
@@ -296,86 +590,87 @@ export function verifyMp4Container(buffer: ArrayBuffer): Mp4VerificationReport {
     pos += size;
   }
 
-  let durationSec = 0;
-  let videoDurationSec = 0;
-  let audioDurationSec = 0;
-  let hasVideoTrack = false;
-  let hasAudioTrack = false;
-  let mvhdTimescale = 1000;
+  const parsed =
+    moovOffset >= 0 && moovSize > 8
+      ? parseMoovBuffer(view, moovOffset + 8, moovOffset + moovSize)
+      : {
+          durationSec: 0,
+          videoDurationSec: 0,
+          audioDurationSec: 0,
+          hasVideoTrack: false,
+          hasAudioTrack: false,
+        };
 
-  if (moovOffset >= 0 && moovSize > 8) {
-    let moovPos = moovOffset + 8;
-    const moovEnd = moovOffset + moovSize;
-    while (moovPos + 8 <= moovEnd) {
-      let size = view.getUint32(moovPos, false);
-      const type = readAscii(view, moovPos + 4, 4);
-      if (size === 0) size = moovEnd - moovPos;
-      if (size < 8 || moovPos + size > moovEnd) break;
+  return {
+    ...parsed,
+    moovBeforeMdat: moovOffset >= 0 && mdatOffset > moovOffset,
+    hasMoof,
+    topLevelBoxes,
+  };
+}
 
-      if (type === 'mvhd' && moovPos + 28 <= moovEnd) {
-        const version = view.getUint8(moovPos + 8);
-        if (version === 1 && moovPos + 40 <= moovEnd) {
-          mvhdTimescale = view.getUint32(moovPos + 28, false) || 1000;
-          const dur = readUint64AsNumber(view, moovPos + 32);
-          durationSec = dur / mvhdTimescale;
-        } else {
-          mvhdTimescale = view.getUint32(moovPos + 20, false) || 1000;
-          const dur = view.getUint32(moovPos + 24, false);
-          durationSec = dur / mvhdTimescale;
-        }
-      } else if (type === 'trak') {
-        let tkhdDurSec = 0;
-        let handler = '';
-        let trakPos = moovPos + 8;
-        const trakEnd = moovPos + size;
-        while (trakPos + 8 <= trakEnd) {
-          let tSize = view.getUint32(trakPos, false);
-          const tType = readAscii(view, trakPos + 4, 4);
-          if (tSize === 0) tSize = trakEnd - trakPos;
-          if (tSize < 8 || trakPos + tSize > trakEnd) break;
-          if (tType === 'tkhd' && trakPos + 32 <= trakEnd) {
-            const version = view.getUint8(trakPos + 8);
-            const dur =
-              version === 1 && trakPos + 44 <= trakEnd
-                ? readUint64AsNumber(view, trakPos + 36)
-                : view.getUint32(trakPos + 28, false);
-            tkhdDurSec = dur / (mvhdTimescale || 1000);
-          } else if (tType === 'mdia') {
-            let mdiaPos = trakPos + 8;
-            const mdiaEnd = trakPos + tSize;
-            while (mdiaPos + 8 <= mdiaEnd) {
-              let mSize = view.getUint32(mdiaPos, false);
-              const mType = readAscii(view, mdiaPos + 4, 4);
-              if (mSize === 0) mSize = mdiaEnd - mdiaPos;
-              if (mSize < 8 || mdiaPos + mSize > mdiaEnd) break;
-              if (mType === 'hdlr' && mdiaPos + 20 <= mdiaEnd) {
-                handler = readAscii(view, mdiaPos + 16, 4);
-              }
-              mdiaPos += mSize;
-            }
-          }
-          trakPos += tSize;
-        }
-        if (handler === 'vide') {
-          hasVideoTrack = true;
-          videoDurationSec = tkhdDurSec;
-        } else if (handler === 'soun') {
-          hasAudioTrack = true;
-          audioDurationSec = tkhdDurSec;
-        }
-      }
-      moovPos += size;
+/**
+ * Memory-safe MP4 container verifier that only reads 8–16 byte box headers
+ * plus the `moov` metadata slice — NEVER loads the whole MP4 file into RAM.
+ */
+export async function verifyMp4Blob(blob: Blob): Promise<Mp4VerificationReport> {
+  const topLevelBoxes: string[] = [];
+  let moovOffset = -1;
+  let moovSize = 0;
+  let moovHeaderSize = 8;
+  let mdatOffset = -1;
+  let hasMoof = false;
+
+  let pos = 0;
+  const totalSize = blob.size;
+  while (pos + 8 <= totalSize) {
+    const headerBuf = await blob.slice(pos, Math.min(pos + 16, totalSize)).arrayBuffer();
+    if (headerBuf.byteLength < 8) break;
+    const view = new DataView(headerBuf);
+    let size = view.getUint32(0, false);
+    const type = readAscii(view, 4, 4);
+    let headerSize = 8;
+    if (size === 1) {
+      if (headerBuf.byteLength < 16) break;
+      size = readUint64AsNumber(view, 8);
+      headerSize = 16;
+    } else if (size === 0) {
+      size = totalSize - pos;
     }
+    if (size < headerSize || pos + size > totalSize) break;
+
+    topLevelBoxes.push(type);
+    if (type === 'moov') {
+      moovOffset = pos;
+      moovSize = size;
+      moovHeaderSize = headerSize;
+    } else if (type === 'mdat' && mdatOffset < 0) {
+      mdatOffset = pos;
+    } else if (type === 'moof') {
+      hasMoof = true;
+    }
+    pos += size;
+  }
+
+  let parsed = {
+    durationSec: 0,
+    videoDurationSec: 0,
+    audioDurationSec: 0,
+    hasVideoTrack: false,
+    hasAudioTrack: false,
+  };
+
+  if (moovOffset >= 0 && moovSize > moovHeaderSize) {
+    const moovPayload = await blob
+      .slice(moovOffset + moovHeaderSize, moovOffset + moovSize)
+      .arrayBuffer();
+    parsed = parseMoovBuffer(new DataView(moovPayload), 0, moovPayload.byteLength);
   }
 
   return {
-    durationSec,
-    videoDurationSec,
-    audioDurationSec,
+    ...parsed,
     moovBeforeMdat: moovOffset >= 0 && mdatOffset > moovOffset,
     hasMoof,
-    hasVideoTrack,
-    hasAudioTrack,
     topLevelBoxes,
   };
 }
@@ -418,58 +713,63 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: s
   }
 }
 
-function appendSilentAacTrack(muxer: Muxer<ArrayBufferTarget>, durationUs: number): void {
-  const totalAudioFrames = Math.max(
-    1,
-    Math.ceil((durationUs * MP4_AUDIO_SAMPLE_RATE) / (MP4_AUDIO_FRAME_SAMPLES * 1_000_000))
-  );
-  const firstMeta: EncodedAudioChunkMetadata = {
-    decoderConfig: {
-      codec: 'mp4a.40.2',
-      numberOfChannels: MP4_AUDIO_CHANNELS,
-      sampleRate: MP4_AUDIO_SAMPLE_RATE,
-      description: AAC_LC_48K_MONO_ASC,
-    },
-  };
-  let prevTimestampUs = 0;
-  for (let i = 0; i < totalAudioFrames; i += 1) {
-    const timestampUs = Math.round((i * MP4_AUDIO_FRAME_SAMPLES * 1_000_000) / MP4_AUDIO_SAMPLE_RATE);
-    const nextTimestampUs = Math.round(((i + 1) * MP4_AUDIO_FRAME_SAMPLES * 1_000_000) / MP4_AUDIO_SAMPLE_RATE);
-    const safeTs = i === 0 ? 0 : Math.max(prevTimestampUs + 1, timestampUs);
-    const duration = Math.max(1, nextTimestampUs - safeTs);
-    prevTimestampUs = safeTs;
-    muxer.addAudioChunkRaw(SILENT_AAC_FRAME, 'key', safeTs, duration, i === 0 ? firstMeta : undefined);
-  }
+export interface EncodedMp4Result {
+  blob: Blob;
+  chunks: Blob[];
+  totalSizeBytes: number;
+  durationSec: number;
+  report: Mp4VerificationReport;
+  quality: Mp4QualityProfile;
 }
 
 async function runSingleEncodePass(params: {
   items: Mp4TimelineItem[];
   totalDurationMs: number;
   videoConfig: VideoEncoderConfig;
-  outputWidth: number;
-  outputHeight: number;
+  quality: Mp4QualityProfile;
   backgroundColor: string;
   onProgress?: (percent: number, message: string) => void;
-}): Promise<{ blob: Blob; durationSec: number; report: Mp4VerificationReport }> {
-  const { items, totalDurationMs, videoConfig, outputWidth, outputHeight, backgroundColor, onProgress } = params;
+}): Promise<EncodedMp4Result> {
+  const { items, totalDurationMs, videoConfig, quality, backgroundColor, onProgress } = params;
+  const outputWidth = quality.width;
+  const outputHeight = quality.height;
   const sortedItems = [...items].sort((a, b) => a.timestampMs - b.timestampMs);
   const lastItemTs = sortedItems[sortedItems.length - 1].timestampMs;
   const safeDurationMs = Math.max(1_000, Math.round(totalDurationMs), Math.round(lastItemTs));
   const totalFrames = Math.max(MP4_FPS, Math.ceil((safeDurationMs * MP4_FPS) / 1_000));
   const finalDurationUs = Math.round((totalFrames * 1_000_000) / MP4_FPS);
+  const totalAudioFrames = Math.max(
+    1,
+    Math.ceil((finalDurationUs * MP4_AUDIO_SAMPLE_RATE) / (MP4_AUDIO_FRAME_SAMPLES * 1_000_000))
+  );
+
+  // Reserve moov header space upfront so mp4-muxer streams mdat directly into 1 MiB Blob pages
+  // WITHOUT keeping the whole video in RAM, while keeping `moov` BEFORE `mdat` (faststart)!
+  const expectedVideoChunks = totalFrames + 8;
+  const expectedAudioChunks = totalAudioFrames + 8;
+  // Conservative estimate: ~40 bytes per sample entry in moov + 64 KiB fixed headers/sps/pps/esds.
+  const estimatedHeaderReserveBytes = (expectedVideoChunks + expectedAudioChunks) * 40 + 64 * 1024;
+  const pagedStore = new PagedMp4Store(estimatedHeaderReserveBytes, MP4_PAGE_SIZE);
 
   const stageCanvas = document.createElement('canvas');
   stageCanvas.width = outputWidth;
   stageCanvas.height = outputHeight;
   const stageCtx = stageCanvas.getContext('2d', { alpha: false });
   if (!stageCtx) {
+    pagedStore.dispose();
     throw new Error('Não foi possível criar a superfície de vídeo (Canvas 2D).');
   }
   stageCtx.imageSmoothingEnabled = true;
   stageCtx.imageSmoothingQuality = 'high';
   const fillBg = !backgroundColor || backgroundColor === 'transparent' ? '#FFFFFF' : backgroundColor;
 
-  const target = new ArrayBufferTarget();
+  const target = new StreamTarget({
+    chunked: false,
+    onData: (data, position) => {
+      pagedStore.write(data, position);
+    },
+  });
+
   const muxer = new Muxer({
     target,
     video: {
@@ -483,9 +783,43 @@ async function runSingleEncodePass(params: {
       numberOfChannels: MP4_AUDIO_CHANNELS,
       sampleRate: MP4_AUDIO_SAMPLE_RATE,
     },
-    fastStart: 'in-memory',
+    fastStart: {
+      expectedVideoChunks,
+      expectedAudioChunks,
+    },
     firstTimestampBehavior: 'strict',
   });
+
+  const firstAudioMeta: EncodedAudioChunkMetadata = {
+    decoderConfig: {
+      codec: 'mp4a.40.2',
+      numberOfChannels: MP4_AUDIO_CHANNELS,
+      sampleRate: MP4_AUDIO_SAMPLE_RATE,
+      description: AAC_LC_48K_MONO_ASC,
+    },
+  };
+  let audioFrameIdx = 0;
+  let prevAudioTimestampUs = 0;
+
+  const pushNextSilentAudioFrame = () => {
+    const timestampUs = Math.round(
+      (audioFrameIdx * MP4_AUDIO_FRAME_SAMPLES * 1_000_000) / MP4_AUDIO_SAMPLE_RATE
+    );
+    const nextTimestampUs = Math.round(
+      ((audioFrameIdx + 1) * MP4_AUDIO_FRAME_SAMPLES * 1_000_000) / MP4_AUDIO_SAMPLE_RATE
+    );
+    const safeTs = audioFrameIdx === 0 ? 0 : Math.max(prevAudioTimestampUs + 1, timestampUs);
+    const duration = Math.max(1, nextTimestampUs - safeTs);
+    prevAudioTimestampUs = safeTs;
+    muxer.addAudioChunkRaw(
+      SILENT_AAC_FRAME,
+      'key',
+      safeTs,
+      duration,
+      audioFrameIdx === 0 ? firstAudioMeta : undefined
+    );
+    audioFrameIdx += 1;
+  };
 
   const errorState: { error: Error | null } = { error: null };
   let firstRawVideoTsUs: number | null = null;
@@ -496,8 +830,6 @@ async function runSingleEncodePass(params: {
   const videoEncoder = new VideoEncoder({
     output: (chunk, metadata) => {
       try {
-        // Align first chunk timestamp strictly to 0 so mp4-muxer strict mode never throws
-        // even if a hardware H.264 encoder starts with a non-zero offset.
         if (firstRawVideoTsUs === null) {
           firstRawVideoTsUs = chunk.timestamp;
         }
@@ -553,7 +885,7 @@ async function runSingleEncodePass(params: {
   };
 
   try {
-    onProgress?.(5, 'Iniciando codificador MP4 (H.264 + AAC)...');
+    onProgress?.(5, `Preparando quadros (${quality.label})...`);
     videoEncoder.configure(videoConfig);
     if (videoEncoder.state !== 'configured') {
       throw new Error('O codificador H.264 não pôde ser configurado neste dispositivo.');
@@ -601,24 +933,45 @@ async function runSingleEncodePass(params: {
         videoFrame.close();
       }
 
-      if (videoEncoder.encodeQueueSize > 8) {
-        await waitForVideoEncoderDrain(videoEncoder, 4, 12_000, errorState);
+      // Interleave silent AAC-LC frames steadily during encoding instead of dumping thousands at 96%.
+      while (
+        audioFrameIdx < totalAudioFrames &&
+        Math.round((audioFrameIdx * MP4_AUDIO_FRAME_SAMPLES * 1_000_000) / MP4_AUDIO_SAMPLE_RATE) <=
+          timestampUs
+      ) {
+        pushNextSilentAudioFrame();
       }
 
-      const pct = Math.min(92, Math.round((frameIdx / totalFrames) * 87) + 5);
+      if (videoEncoder.encodeQueueSize > 6) {
+        await waitForVideoEncoderDrain(videoEncoder, 3, 12_000, errorState);
+      }
+
+      const pct = Math.min(89, Math.round((frameIdx / totalFrames) * 83) + 6);
       const now = Date.now();
       if (pct !== lastReportedPct && now - lastYieldAt >= 120) {
         lastReportedPct = pct;
         lastYieldAt = now;
-        onProgress?.(pct, `Gerando vídeo MP4... ${pct}% (${frameIdx + 1}/${totalFrames})`);
+        onProgress?.(pct, `Gerando vídeo MP4... (${frameIdx + 1}/${totalFrames})`);
         await yieldTick();
       }
     }
 
-    onProgress?.(94, 'Aguardando encerramento dos quadros de vídeo...');
+    // Release active decoded bitmap immediately once all video frames are submitted.
+    const sourceToClose = activeSource as (CanvasImageSource & { close?: () => void }) | null;
+    if (sourceToClose && typeof sourceToClose.close === 'function') {
+      try {
+        sourceToClose.close();
+      } catch {
+        // ignore close errors
+      }
+    }
+    activeSource = null;
+
+    onProgress?.(90, 'Finalizando codificação de vídeo...');
+    await yieldTick();
     await withTimeout(
       videoEncoder.flush(),
-      20_000,
+      25_000,
       'A finalização do vídeo demorou demais. Sua gravação continua salva para tentar novamente.'
     );
     if (errorState.error) throw errorState.error;
@@ -626,17 +979,29 @@ async function runSingleEncodePass(params: {
       throw new Error('O codificador não gerou quadros de vídeo H.264.');
     }
 
-    onProgress?.(96, 'Adicionando faixa de áudio AAC...');
-    appendSilentAacTrack(muxer, finalDurationUs);
+    // Flush any remaining tail silent AAC frames.
+    while (audioFrameIdx < totalAudioFrames) {
+      pushNextSilentAudioFrame();
+      if (audioFrameIdx % 500 === 0) {
+        await yieldTick();
+      }
+    }
 
-    onProgress?.(98, 'Montando arquivo MP4 final (faststart)...');
+    onProgress?.(92, 'Finalizando arquivo MP4...');
+    await yieldTick();
     muxer.finalize();
 
-    const buffer = target.buffer;
-    const report = verifyMp4Container(buffer);
+    const { chunks, blob, totalSizeBytes } = pagedStore.finalize();
+    if (totalSizeBytes < 1_024) {
+      throw new Error('O arquivo MP4 gerado ficou vazio.');
+    }
+
+    onProgress?.(94, 'Verificando integridade do arquivo MP4...');
+    await yieldTick();
+    const report = await verifyMp4Blob(blob);
 
     if (report.hasMoof) {
-      throw new Error('O MP4 gerado ficou fragmentado. Tente finalizar novamente.');
+      throw new Error('O MP4 gerado ficou fragmentado. Tente gerar novamente.');
     }
     if (!report.moovBeforeMdat) {
       throw new Error('Falha ao posicionar os metadados (moov) no início do MP4.');
@@ -648,13 +1013,8 @@ async function runSingleEncodePass(params: {
       throw new Error('A duração do MP4 gerado ficou inválida (0s).');
     }
 
-    const blob = new Blob([buffer], { type: 'video/mp4' });
-    if (blob.size < 1_024) {
-      throw new Error('O arquivo MP4 gerado ficou vazio.');
-    }
-
-    onProgress?.(100, 'MP4 pronto para download!');
-    return { blob, durationSec: report.durationSec, report };
+    // Intentionally stop at 94% here: 100% is ONLY emitted after IndexedDB save & download URL are ready.
+    return { blob, chunks, totalSizeBytes, durationSec: report.durationSec, report, quality };
   } finally {
     const remainingSource = activeSource as (CanvasImageSource & { close?: () => void }) | null;
     if (remainingSource && typeof remainingSource.close === 'function') {
@@ -664,11 +1024,16 @@ async function runSingleEncodePass(params: {
         // ignore close errors
       }
     }
+    activeSource = null;
     try {
       if (videoEncoder.state !== 'closed') videoEncoder.close();
     } catch {
       // ignore close errors
     }
+    // Release backing bitmap/GPU texture memory immediately on Android Chrome.
+    stageCanvas.width = 0;
+    stageCanvas.height = 0;
+    pagedStore.dispose();
   }
 }
 
@@ -676,11 +1041,10 @@ async function runSingleEncodePass(params: {
  * Encodes a sequence of timestamped artwork snapshots into a standard,
  * non-fragmented, faststart MP4 (moov before mdat):
  *   - H.264 (AVC Baseline/Main/High), yuv420p limited range (BT.709 nclx, fullRange=false)
- *   - Even dimensions, constant 30 fps
- *   - AAC-LC 48 kHz mono silent track always present
- *   - Monotonic timestamps & exact mvhd/tkhd/mdhd duration even for 20+ minute recordings
- *   - Streaming single-snapshot decode to prevent Android OOM crashes
- *   - Automatic fallback to secondary H.264 config if the primary encoder stalls or fails
+ *   - Even dimensions, constant 30 fps, automatic mobile/long-video safe resolution & bitrate
+ *   - AAC-LC 48 kHz mono silent track interleaved during encoding
+ *   - Streaming 1 MiB Blob pages via StreamTarget + reserved fastStart (NO ArrayBuffer doubling!)
+ *   - Low-memory MP4 verification using Blob.slice() headers only
  */
 export async function encodeTimelineToStandardMp4(params: {
   items: Mp4TimelineItem[];
@@ -689,13 +1053,24 @@ export async function encodeTimelineToStandardMp4(params: {
   height: number;
   backgroundColor: string;
   onProgress?: (percent: number, message: string) => void;
-}): Promise<{ blob: Blob; durationSec: number; report: Mp4VerificationReport }> {
+}): Promise<EncodedMp4Result> {
   const { items, totalDurationMs, backgroundColor, onProgress } = params;
   if (!items.length) {
     throw new Error('A gravação não possui quadros salvos para gerar o vídeo.');
   }
 
-  const candidates = await findCandidateH264EncoderConfigs(params.width, params.height, MP4_FPS);
+  const quality = selectSafeMp4Profile({
+    rawWidth: params.width,
+    rawHeight: params.height,
+    durationMs: totalDurationMs,
+  });
+
+  const candidates = await findCandidateH264EncoderConfigs(
+    quality.width,
+    quality.height,
+    MP4_FPS,
+    quality.bitrate
+  );
   if (!candidates.length) {
     throw new Error(
       'Este navegador não disponibilizou codificação H.264 (MP4). Sua gravação continua salva localmente — abra no Chrome/Edge atualizado para finalizar em MP4.'
@@ -713,8 +1088,11 @@ export async function encodeTimelineToStandardMp4(params: {
         items,
         totalDurationMs,
         videoConfig: pick.config,
-        outputWidth: pick.width,
-        outputHeight: pick.height,
+        quality: {
+          ...quality,
+          width: pick.width,
+          height: pick.height,
+        },
         backgroundColor,
         onProgress,
       });
