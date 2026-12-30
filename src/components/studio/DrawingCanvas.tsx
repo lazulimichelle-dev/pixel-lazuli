@@ -220,7 +220,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       color,
       strokeSize,
       ultraFineSize = ULTRA_FINE_DEFAULT,
-      stabilizer = 25,
+      stabilizer = 0,
       opacity,
       isPlaying,
       onFrameChange,
@@ -296,6 +296,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const isPanningRef = useRef(false);
     const panStartRef = useRef({ clientX: 0, clientY: 0, panX: 0, panY: 0 });
     const pointsRef = useRef<Point[]>([]);
+    const activeStrokeModeRef = useRef<'direct' | 'preview' | 'preview-rebuild' | 'eraser-rebuild' | null>(null);
+    const previewCompositeAlphaRef = useRef<number>(1);
+    const lastMidRef = useRef<{ x: number; y: number } | null>(null);
     const shapeStartRef = useRef<Point | null>(null);
     const snapshotBeforeStrokeRef = useRef<ImageData | null>(null);
     const dragElementRef = useRef<{ pointerId: number; id: string; lastX: number; lastY: number } | null>(null);
@@ -1078,10 +1081,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       } else if (activeTool === 'charcoal') {
         ctx.globalAlpha = opacity * 0.72;
         ctx.lineWidth = Math.max(2, strokeSize * 1.35);
-        ctx.shadowColor = color;
-        ctx.shadowBlur = Math.max(1, strokeSize * 0.32);
         tracePath();
-        ctx.shadowBlur = 0;
         const flecks = Math.min(500, stablePoints.length * 5);
         for (let i = 0; i < flecks; i++) {
           const point = stablePoints[i % stablePoints.length];
@@ -1094,19 +1094,17 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           ctx.fill();
         }
       } else if (activeTool === 'softBrush') {
-        ctx.globalAlpha = opacity * 0.42;
-        ctx.lineWidth = Math.max(3, strokeSize * 1.65);
-        ctx.shadowColor = color;
-        ctx.shadowBlur = Math.max(4, strokeSize * 0.9);
+        ctx.globalAlpha = opacity * 0.2;
+        ctx.lineWidth = Math.max(5, strokeSize * 2.1);
+        tracePath();
+        ctx.globalAlpha = opacity * 0.36;
+        ctx.lineWidth = Math.max(3, strokeSize * 1.45);
         tracePath();
       } else if (activeTool === 'watercolor') {
         ctx.globalAlpha = opacity * 0.2;
         ctx.lineWidth = Math.max(2, strokeSize * 1.55);
-        ctx.shadowColor = color;
-        ctx.shadowBlur = Math.max(1, strokeSize * 0.25);
         tracePath(-0.5, 0.35);
         ctx.globalAlpha = opacity * 0.3;
-        ctx.shadowBlur = 0;
         ctx.lineWidth = Math.max(2, strokeSize * 1.2);
         tracePath(0.35, -0.25);
       } else if (activeTool === 'paintBrush') {
@@ -1138,6 +1136,193 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       ctx.restore();
     };
 
+    const drawStrokeDotAt = (
+      ctx: CanvasRenderingContext2D,
+      pt: Point,
+      activeTool: DrawingTool,
+      baseAlpha: number
+    ) => {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.globalCompositeOperation = activeTool === 'eraser' ? 'destination-out' : 'source-over';
+
+      if (activeTool === 'spray') {
+        const spread = Math.max(5, strokeSize * 2.1);
+        const dots = Math.max(7, Math.min(26, Math.round(strokeSize * 1.1)));
+        for (let dot = 0; dot < dots; dot++) {
+          const seed = 92821 + (dot + 1) * 68917;
+          const randomA = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
+          const randomB = ((Math.sin(seed * 1.73) * 24634.6345) % 1 + 1) % 1;
+          const angle = randomA * Math.PI * 2;
+          const distance = Math.sqrt(randomB) * spread;
+          ctx.globalAlpha = baseAlpha * (0.18 + randomA * 0.32);
+          ctx.beginPath();
+          ctx.arc(pt.x + Math.cos(angle) * distance, pt.y + Math.sin(angle) * distance, 0.55 + randomB * 1.15, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (activeTool === 'softBrush') {
+        ctx.globalAlpha = baseAlpha * 0.2;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(2.5, strokeSize * 1.05), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = baseAlpha * 0.36;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(1.5, strokeSize * 0.72), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (activeTool === 'ultraFinePencil') {
+        ctx.globalAlpha = baseAlpha;
+        const w = computeUltraFineWidth(ultraFineSize, pt.pressure, lastPointerTypeRef.current);
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(0.35, w / 2), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (activeTool === 'crayon') {
+        ctx.globalAlpha = baseAlpha * 0.78;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.52), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (activeTool === 'coloredPencil') {
+        ctx.globalAlpha = baseAlpha * 0.48;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(0.6, strokeSize * 0.31), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (activeTool === 'charcoal') {
+        ctx.globalAlpha = baseAlpha * 0.72;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.67), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (activeTool === 'watercolor') {
+        ctx.globalAlpha = baseAlpha * 0.3;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.65), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (activeTool === 'paintBrush') {
+        ctx.globalAlpha = baseAlpha;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.9), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        applyStrokeStyle(ctx, activeTool, pt.pressure);
+        ctx.globalAlpha = activeTool === 'eraser' ? 1 : baseAlpha;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(0.5, ctx.lineWidth / 2), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    const drawStrokeQuadSegment = (
+      ctx: CanvasRenderingContext2D,
+      startMid: { x: number; y: number },
+      ctrlPt: Point,
+      endMid: { x: number; y: number },
+      activeTool: DrawingTool,
+      pointIndex: number,
+      baseAlpha: number
+    ) => {
+      const traceQuad = (offsetX = 0, offsetY = 0) => {
+        ctx.beginPath();
+        ctx.moveTo(startMid.x + offsetX, startMid.y + offsetY);
+        ctx.quadraticCurveTo(ctrlPt.x + offsetX, ctrlPt.y + offsetY, endMid.x + offsetX, endMid.y + offsetY);
+        ctx.stroke();
+      };
+
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.globalCompositeOperation = activeTool === 'eraser' ? 'destination-out' : 'source-over';
+
+      if (activeTool === 'spray') {
+        const spread = Math.max(5, strokeSize * 2.1);
+        const dots = Math.max(7, Math.min(26, Math.round(strokeSize * 1.1)));
+        for (let dot = 0; dot < dots; dot++) {
+          const seed = (pointIndex + 1) * 92821 + (dot + 1) * 68917;
+          const randomA = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
+          const randomB = ((Math.sin(seed * 1.73) * 24634.6345) % 1 + 1) % 1;
+          const angle = randomA * Math.PI * 2;
+          const distance = Math.sqrt(randomB) * spread;
+          ctx.globalAlpha = baseAlpha * (0.18 + randomA * 0.32);
+          ctx.beginPath();
+          ctx.arc(endMid.x + Math.cos(angle) * distance, endMid.y + Math.sin(angle) * distance, 0.55 + randomB * 1.15, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (activeTool === 'crayon') {
+        ctx.globalAlpha = baseAlpha * 0.78;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.05);
+        traceQuad();
+        const grainCount = Math.max(4, Math.min(18, Math.round(strokeSize * 0.8)));
+        for (let i = 0; i < grainCount; i++) {
+          const seed = (pointIndex * 31 + i + 1) * 127.1;
+          const a = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
+          const b = ((Math.sin(seed * 2.17) * 24634.6345) % 1 + 1) % 1;
+          ctx.globalAlpha = baseAlpha * (0.12 + a * 0.22);
+          ctx.beginPath();
+          ctx.arc(ctrlPt.x + (a - 0.5) * strokeSize * 1.7, ctrlPt.y + (b - 0.5) * strokeSize * 1.7, 0.45 + a * 0.75, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (activeTool === 'coloredPencil') {
+        ctx.lineWidth = Math.max(1, strokeSize * 0.62);
+        ctx.globalAlpha = baseAlpha * 0.32;
+        traceQuad(-0.65, -0.45);
+        traceQuad(0.35, 0.35);
+        ctx.globalAlpha = baseAlpha * 0.48;
+        traceQuad();
+      } else if (activeTool === 'charcoal') {
+        ctx.globalAlpha = baseAlpha * 0.72;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.35);
+        traceQuad();
+        for (let i = 0; i < 5; i++) {
+          const seed = (pointIndex * 11 + i + 1) * 53.17;
+          const a = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
+          const b = ((Math.sin(seed * 1.9) * 24634.6345) % 1 + 1) % 1;
+          ctx.globalAlpha = baseAlpha * 0.2;
+          ctx.beginPath();
+          ctx.arc(ctrlPt.x + (a - 0.5) * strokeSize * 1.8, ctrlPt.y + (b - 0.5) * strokeSize * 1.8, 0.6 + a, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (activeTool === 'softBrush') {
+        ctx.globalAlpha = baseAlpha * 0.2;
+        ctx.lineWidth = Math.max(5, strokeSize * 2.1);
+        traceQuad();
+        ctx.globalAlpha = baseAlpha * 0.36;
+        ctx.lineWidth = Math.max(3, strokeSize * 1.45);
+        traceQuad();
+      } else if (activeTool === 'watercolor') {
+        ctx.globalAlpha = baseAlpha * 0.2;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.55);
+        traceQuad(-0.5, 0.35);
+        ctx.globalAlpha = baseAlpha * 0.3;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.2);
+        traceQuad(0.35, -0.25);
+      } else if (activeTool === 'paintBrush') {
+        ctx.globalAlpha = baseAlpha;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.8);
+        traceQuad();
+      } else if (activeTool === 'ultraFinePencil') {
+        ctx.globalAlpha = baseAlpha;
+        ctx.lineWidth = computeUltraFineWidth(ultraFineSize, ctrlPt.pressure, lastPointerTypeRef.current);
+        traceQuad();
+      } else {
+        applyStrokeStyle(ctx, activeTool, ctrlPt.pressure);
+        ctx.globalAlpha = activeTool === 'eraser' ? 1 : baseAlpha;
+        traceQuad();
+      }
+      ctx.restore();
+    };
+
+    const resetPreviewCanvas = () => {
+      const preview = previewCanvasRef.current;
+      if (!preview) return;
+      preview.style.opacity = '';
+      if (tool !== 'bezier') {
+        preview.getContext('2d')?.clearRect(0, 0, preview.width, preview.height);
+      }
+    };
+
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
       if (isPlaying) return;
       // Keep pointer capture resilient on touch devices. A stale pointer can
@@ -1155,10 +1340,17 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       // Two fingers on a selected object transform that object, not the paper.
       if (pointersRef.current.size === 2) {
         // Cancel any single-finger accidental stroke start
-        if (isDrawingRef.current && snapshotBeforeStrokeRef.current) {
-          const canvas = canvasRef.current;
-          const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-          if (ctx) ctx.putImageData(snapshotBeforeStrokeRef.current, 0, 0);
+        if (isDrawingRef.current) {
+          const mode = activeStrokeModeRef.current;
+          if ((mode === 'direct' || mode === 'eraser-rebuild') && snapshotBeforeStrokeRef.current) {
+            const canvas = canvasRef.current;
+            const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+            if (ctx) ctx.putImageData(snapshotBeforeStrokeRef.current, 0, 0);
+          }
+          resetPreviewCanvas();
+          activeStrokeModeRef.current = null;
+          lastMidRef.current = null;
+          previewCompositeAlphaRef.current = 1;
           isDrawingRef.current = false;
           pointsRef.current = [];
         }
@@ -1349,14 +1541,75 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         return;
       }
 
-      snapshotBeforeStrokeRef.current = ctx.getImageData(0, 0, width, height);
+      snapshotBeforeStrokeRef.current =
+        historyIdxRef.current >= 0 && historyRef.current[historyIdxRef.current]
+          ? historyRef.current[historyIdxRef.current]
+          : ctx.getImageData(0, 0, canvas.width, canvas.height);
       isDrawingRef.current = true;
 
       if (tool === 'line' || tool === 'rect' || tool === 'circle' || tool === 'triangle') {
         shapeStartRef.current = pt;
+        activeStrokeModeRef.current = null;
       } else {
         pointsRef.current = [pt];
-        drawSmoothPath(ctx, pointsRef.current, tool);
+        lastMidRef.current = { x: pt.x, y: pt.y };
+
+        const isTextured =
+          tool === 'spray' ||
+          tool === 'crayon' ||
+          tool === 'coloredPencil' ||
+          tool === 'charcoal' ||
+          tool === 'softBrush' ||
+          tool === 'watercolor';
+
+        const isOpaqueSimple =
+          tool === 'eraser' ||
+          ((tool === 'brush' ||
+            tool === 'marker' ||
+            tool === 'paintBrush' ||
+            tool === 'ultraFinePencil') &&
+            opacity >= 0.99);
+
+        if (stabilizer > 0) {
+          if (tool === 'eraser') {
+            activeStrokeModeRef.current = 'eraser-rebuild';
+            previewCompositeAlphaRef.current = 1;
+            drawSmoothPath(ctx, pointsRef.current, tool);
+          } else {
+            const preview = previewCanvasRef.current;
+            const pCtx = preview?.getContext('2d');
+            if (preview && pCtx) {
+              activeStrokeModeRef.current = 'preview-rebuild';
+              previewCompositeAlphaRef.current = 1;
+              preview.style.opacity = '';
+              pCtx.clearRect(0, 0, preview.width, preview.height);
+              drawSmoothPath(pCtx, pointsRef.current, tool);
+            } else {
+              activeStrokeModeRef.current = 'eraser-rebuild';
+              drawSmoothPath(ctx, pointsRef.current, tool);
+            }
+          }
+        } else if (isOpaqueSimple) {
+          activeStrokeModeRef.current = 'direct';
+          previewCompositeAlphaRef.current = 1;
+          drawStrokeDotAt(ctx, pt, tool, tool === 'eraser' ? 1 : opacity);
+        } else {
+          const preview = previewCanvasRef.current;
+          const pCtx = preview?.getContext('2d');
+          if (preview && pCtx) {
+            activeStrokeModeRef.current = 'preview';
+            const compositeAlpha =
+              tool === 'pencil' ? Math.max(0.15, opacity * 0.88) : opacity;
+            previewCompositeAlphaRef.current = compositeAlpha;
+            preview.style.opacity = String(compositeAlpha);
+            pCtx.clearRect(0, 0, preview.width, preview.height);
+            drawStrokeDotAt(pCtx, pt, tool, 1);
+          } else {
+            activeStrokeModeRef.current = 'direct';
+            previewCompositeAlphaRef.current = 1;
+            drawStrokeDotAt(ctx, pt, tool, isTextured ? opacity : opacity);
+          }
+        }
       }
     };
 
@@ -1466,13 +1719,12 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
 
       if (!isDrawingRef.current || isPlaying) return;
 
-      const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
-      const pt = clientToCanvasPoint(e.clientX, e.clientY, pressure);
-
       if (
         (tool === 'line' || tool === 'rect' || tool === 'circle' || tool === 'triangle') &&
         shapeStartRef.current
       ) {
+        const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
+        const pt = clientToCanvasPoint(e.clientX, e.clientY, pressure);
         const preview = previewCanvasRef.current;
         const pCtx = preview?.getContext('2d');
         if (pCtx && preview) {
@@ -1482,14 +1734,67 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         return;
       }
 
+      const mode = activeStrokeModeRef.current;
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-      if (!ctx || !snapshotBeforeStrokeRef.current) return;
+      if (!ctx || !mode) return;
 
-      pointsRef.current.push(pt);
-      // Restore snapshot and redraw smooth quadratic stroke so opacity & curves stay clean
-      ctx.putImageData(snapshotBeforeStrokeRef.current, 0, 0);
-      drawSmoothPath(ctx, pointsRef.current, tool);
+      const nativeEv = e.nativeEvent;
+      const coalesced =
+        typeof nativeEv.getCoalescedEvents === 'function' ? nativeEv.getCoalescedEvents() : [];
+      const samples = coalesced.length > 0 ? coalesced : [nativeEv];
+
+      if (mode === 'direct' || mode === 'preview') {
+        const targetCtx =
+          mode === 'preview' ? previewCanvasRef.current?.getContext('2d') : ctx;
+        if (!targetCtx) return;
+        const baseAlpha = mode === 'preview' ? 1 : tool === 'eraser' ? 1 : opacity;
+
+        for (let i = 0; i < samples.length; i++) {
+          const ev = samples[i];
+          const pressure =
+            (ev.pointerType || e.pointerType) === 'pen' && ev.pressure > 0 ? ev.pressure : 0.5;
+          const pt = clientToCanvasPoint(ev.clientX, ev.clientY, pressure);
+          const pts = pointsRef.current;
+          const prev = pts[pts.length - 1];
+          if (prev && prev.x === pt.x && prev.y === pt.y) continue;
+          pts.push(pt);
+          if (!prev) {
+            lastMidRef.current = { x: pt.x, y: pt.y };
+            drawStrokeDotAt(targetCtx, pt, tool, baseAlpha);
+            continue;
+          }
+          const startMid = lastMidRef.current ?? { x: prev.x, y: prev.y };
+          const endMid = { x: (prev.x + pt.x) / 2, y: (prev.y + pt.y) / 2 };
+          drawStrokeQuadSegment(targetCtx, startMid, prev, endMid, tool, pts.length - 1, baseAlpha);
+          lastMidRef.current = endMid;
+        }
+        return;
+      }
+
+      // Opt-in stabilizer > 0 modes
+      for (let i = 0; i < samples.length; i++) {
+        const ev = samples[i];
+        const pressure =
+          (ev.pointerType || e.pointerType) === 'pen' && ev.pressure > 0 ? ev.pressure : 0.5;
+        const pt = clientToCanvasPoint(ev.clientX, ev.clientY, pressure);
+        const pts = pointsRef.current;
+        const prev = pts[pts.length - 1];
+        if (prev && prev.x === pt.x && prev.y === pt.y) continue;
+        pts.push(pt);
+      }
+
+      if (mode === 'preview-rebuild') {
+        const preview = previewCanvasRef.current;
+        const pCtx = preview?.getContext('2d');
+        if (preview && pCtx) {
+          pCtx.clearRect(0, 0, preview.width, preview.height);
+          drawSmoothPath(pCtx, pointsRef.current, tool);
+        }
+      } else if (mode === 'eraser-rebuild' && snapshotBeforeStrokeRef.current) {
+        ctx.putImageData(snapshotBeforeStrokeRef.current, 0, 0);
+        drawSmoothPath(ctx, pointsRef.current, tool);
+      }
     };
 
     const finishPointer = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1534,6 +1839,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       const ctx = canvas?.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
 
+      const mode = activeStrokeModeRef.current;
       if (
         (tool === 'line' || tool === 'rect' || tool === 'circle' || tool === 'triangle') &&
         shapeStartRef.current
@@ -1543,8 +1849,44 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         shapeStartRef.current = null;
         const pCtx = previewCanvasRef.current?.getContext('2d');
         pCtx?.clearRect(0, 0, width, height);
+      } else if (mode === 'direct' || mode === 'preview') {
+        const targetCtx =
+          mode === 'preview' ? previewCanvasRef.current?.getContext('2d') : ctx;
+        const pts = pointsRef.current;
+        if (targetCtx && pts.length >= 2) {
+          const last = pts[pts.length - 1];
+          const startMid = lastMidRef.current ?? last;
+          const baseAlpha = mode === 'preview' ? 1 : tool === 'eraser' ? 1 : opacity;
+          drawStrokeQuadSegment(targetCtx, startMid, last, last, tool, pts.length, baseAlpha);
+        }
+        if (mode === 'preview') {
+          const preview = previewCanvasRef.current;
+          if (preview) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = previewCompositeAlphaRef.current;
+            ctx.drawImage(preview, 0, 0);
+            ctx.restore();
+            preview.style.opacity = '';
+            preview.getContext('2d')?.clearRect(0, 0, preview.width, preview.height);
+          }
+        }
+      } else if (mode === 'preview-rebuild') {
+        const preview = previewCanvasRef.current;
+        if (preview) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 1;
+          ctx.drawImage(preview, 0, 0);
+          ctx.restore();
+          preview.style.opacity = '';
+          preview.getContext('2d')?.clearRect(0, 0, preview.width, preview.height);
+        }
       }
 
+      activeStrokeModeRef.current = null;
+      lastMidRef.current = null;
+      previewCompositeAlphaRef.current = 1;
       pointsRef.current = [];
       snapshotBeforeStrokeRef.current = null;
       pushHistory(ctx.getImageData(0, 0, width, height));
@@ -1555,6 +1897,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     // with surrounding controls. Always clear transient gesture state so the
     // next pencil/brush stroke can start without refreshing the page.
     const cancelActivePointer = (e: React.PointerEvent<HTMLDivElement>) => {
+      const mode = activeStrokeModeRef.current;
       pointersRef.current.delete(e.pointerId);
       pointersRef.current.clear();
       pinchStartRef.current = null;
@@ -1566,14 +1909,16 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       isPanningRef.current = false;
       pointsRef.current = [];
       shapeStartRef.current = null;
-      if (tool !== 'bezier') {
-        const preview = previewCanvasRef.current?.getContext('2d');
-        preview?.clearRect(0, 0, width, height);
-      }
-      const canvas = canvasRef.current;
-      const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-      if (ctx && snapshotBeforeStrokeRef.current) {
-        ctx.putImageData(snapshotBeforeStrokeRef.current, 0, 0);
+      activeStrokeModeRef.current = null;
+      lastMidRef.current = null;
+      previewCompositeAlphaRef.current = 1;
+      resetPreviewCanvas();
+      if (mode === 'direct' || mode === 'eraser-rebuild') {
+        const canvas = canvasRef.current;
+        const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+        if (ctx && snapshotBeforeStrokeRef.current) {
+          ctx.putImageData(snapshotBeforeStrokeRef.current, 0, 0);
+        }
       }
       snapshotBeforeStrokeRef.current = null;
     };
