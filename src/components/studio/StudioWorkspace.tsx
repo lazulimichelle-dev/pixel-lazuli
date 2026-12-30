@@ -165,26 +165,14 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [tool, setTool] = useState<DrawingTool>('brush');
   const [canvasRevision, setCanvasRevision] = useState(0);
   const [color, setColor] = useState<string>(preferences.recentColors[0] || '#2563EB');
-  const [toolSettings, setToolSettings] = useState<
-    Partial<Record<DrawingTool, { strokeSize: number; opacity: number }>>
-  >({});
-  const activeToolSettings = toolSettings[tool] || { strokeSize: 8, opacity: 1 };
-  const strokeSize = activeToolSettings.strokeSize;
-  const opacity = activeToolSettings.opacity;
-  const setStrokeSize = useCallback(
-    (nextSize: number) => {
-      setToolSettings((prev) => ({
-        ...prev,
-        [tool]: { ...(prev[tool] || { strokeSize: 8, opacity: 1 }), strokeSize: nextSize },
-      }));
-    },
-    [tool]
-  );
+  const [strokeSize, setStrokeSize] = useState<number>(8);
+  const [toolOpacity, setToolOpacity] = useState<Partial<Record<DrawingTool, number>>>({});
+  const opacity = toolOpacity[tool] ?? 1;
   const setOpacity = useCallback(
     (nextOpacity: number) => {
-      setToolSettings((prev) => ({
+      setToolOpacity((prev) => ({
         ...prev,
-        [tool]: { ...(prev[tool] || { strokeSize: 8, opacity: 1 }), opacity: nextOpacity },
+        [tool]: nextOpacity,
       }));
     },
     [tool]
