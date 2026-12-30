@@ -246,6 +246,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const canvasHandleRef = useRef<DrawingCanvasHandle>(null);
   const saveTimeoutRef = useRef<number | null>(null);
   const finalizingLockRef = useRef(false);
+  const startingLockRef = useRef(false);
   const cleanRecordingUrlRef = useRef<string | null>(null);
   cleanRecordingUrlRef.current = cleanRecordingUrl;
 
@@ -334,6 +335,20 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           setRecordingSession(null);
           setRecordingPhase('idle');
           setRecordingError(recoveryError);
+        } else {
+          // Stale empty session with no video blob and no snapshots: start clean.
+          setRecoverableSession(null);
+          setRecordingSession(null);
+          setRecordingPhase('idle');
+          setRecordingError(null);
+          setReadyDurationSec(null);
+          setReadyQualityLabel(null);
+          setCleanRecordingFilename('');
+          setCleanRecordingUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return null;
+          });
+          void deleteRecordingSession(latest.id).catch(() => {});
         }
       } catch {
         // Non-fatal: IndexedDB unavailable in restricted mode.
@@ -1172,51 +1187,60 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const hasSavedOrRecoverableRecording = useCallback(() => {
     if (cleanRecordingUrl) return true;
-    if (recordingPhase === 'ready' || recordingPhase === 'error') return true;
+    if (recordingPhase === 'error' && recordingSession && recordingSession.snapshotCount > 0) {
+      return true;
+    }
     if (recoverableSession && recoverableSession.snapshotCount > 0) return true;
     return false;
-  }, [cleanRecordingUrl, recordingPhase, recoverableSession]);
+  }, [cleanRecordingUrl, recordingPhase, recordingSession, recoverableSession]);
 
   const startNewRecordingSession = useCallback(
     async (replaceExisting: boolean) => {
-      if (finalizingLockRef.current) return;
+      if (finalizingLockRef.current || startingLockRef.current) return;
+      startingLockRef.current = true;
       setIsPlaying(false);
       setRecordingError(null);
 
-      // Probe H.264 support BEFORE touching or discarding any previous recording.
-      const encoderSupport = await findBestH264EncoderConfig(draft.width, draft.height);
-      if (!encoderSupport) {
-        showToast(
-          'Este navegador não disponibilizou codificação H.264 (MP4). A gravação anterior foi preservada.'
-        );
-        return;
-      }
-
-      if (replaceExisting) {
-        const idsToDelete = new Set<string>();
-        if (recordingSession?.id) idsToDelete.add(recordingSession.id);
-        if (recoverableSession?.id) idsToDelete.add(recoverableSession.id);
-        for (const id of idsToDelete) {
-          try {
-            await deleteRecordingSession(id);
-          } catch {
-            // Continue creating the new session after explicit user confirmation.
-          }
-        }
-        setCleanRecordingUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return null;
-        });
-        setCleanRecordingFilename('');
-        setReadyDurationSec(null);
-        setReadyQualityLabel(null);
-        setRecoverableSession(null);
-      }
-
-      void requestPersistentRecordingStorage();
-
+      const hasPreserved = !replaceExisting && hasSavedOrRecoverableRecording();
       let created: RecordingSession | null = null;
+
       try {
+        // Probe H.264 support BEFORE touching or discarding any previous recording.
+        const encoderSupport = await findBestH264EncoderConfig(draft.width, draft.height);
+        if (!encoderSupport) {
+          showToast(
+            hasPreserved
+              ? 'Este navegador não disponibilizou codificação H.264 (MP4). A gravação anterior foi preservada.'
+              : 'Este navegador não disponibilizou codificação H.264 (MP4).'
+          );
+          return;
+        }
+
+        if (replaceExisting) {
+          const idsToDelete = new Set<string>();
+          if (recordingSession?.id) idsToDelete.add(recordingSession.id);
+          if (recoverableSession?.id) idsToDelete.add(recoverableSession.id);
+          for (const id of idsToDelete) {
+            try {
+              await deleteRecordingSession(id);
+            } catch {
+              // Continue creating the new session after explicit user confirmation.
+            }
+          }
+          setCleanRecordingUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return null;
+          });
+          setCleanRecordingFilename('');
+          setReadyDurationSec(null);
+          setReadyQualityLabel(null);
+          setRecoverableSession(null);
+          setRecordingSession(null);
+          setRecordingPhase('idle');
+        }
+
+        void requestPersistentRecordingStorage();
+
         created = await createRecordingSession({
           id: createId('rec'),
           projectId: draft.id,
@@ -1230,7 +1254,18 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         const started = await canvasHandleRef.current?.startCleanRecording(created, false);
         if (!started) {
           await deleteRecordingSession(created.id).catch(() => {});
-          showToast('Não foi possível iniciar a gravação. A gravação anterior foi preservada.');
+          created = null;
+          if (!hasPreserved) {
+            setRecordingPhase('idle');
+            setRecordingSession(null);
+            setRecordingError(null);
+            setRecordingProgress(null);
+          }
+          showToast(
+            hasPreserved
+              ? 'Não foi possível iniciar a gravação. A gravação anterior foi preservada.'
+              : 'Não foi possível iniciar a gravação agora. Tente novamente.'
+          );
           return;
         }
         setRecordingSession(created);
@@ -1242,17 +1277,37 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         if (created) {
           await deleteRecordingSession(created.id).catch(() => {});
         }
+        if (!hasPreserved) {
+          setRecordingPhase('idle');
+          setRecordingSession(null);
+          setRecordingProgress(null);
+        }
         showToast(
           err instanceof Error
             ? err.message
             : 'Não foi possível iniciar a gravação no armazenamento local.'
         );
+      } finally {
+        startingLockRef.current = false;
       }
     },
-    [activeFrame.id, activeScene.backgroundColor, activeScene.id, draft.height, draft.id, draft.title, draft.width, recoverableSession?.id, recordingSession?.id, showToast]
+    [
+      activeFrame.id,
+      activeScene.backgroundColor,
+      activeScene.id,
+      draft.height,
+      draft.id,
+      draft.title,
+      draft.width,
+      hasSavedOrRecoverableRecording,
+      recoverableSession?.id,
+      recordingSession?.id,
+      showToast,
+    ]
   );
 
   const handleRequestStartRecording = useCallback(() => {
+    if (finalizingLockRef.current || startingLockRef.current) return;
     if (recordingPhase === 'finalizing' || recordingPhase === 'recording') return;
     if (hasSavedOrRecoverableRecording()) {
       setConfirmDiscardAction('new-recording');

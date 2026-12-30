@@ -177,6 +177,11 @@ function getBaseFrameId(frameKey: string): string {
   return sep >= 0 ? frameKey.slice(0, sep) : frameKey;
 }
 
+function getExpectedLoadedFrameKey(frameKey: string, canvas: HTMLCanvasElement | null): string {
+  if (!canvas || !frameKey) return '';
+  return `${frameKey}@${canvas.width}x${canvas.height}`;
+}
+
 async function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
   let timerId: number | undefined;
   try {
@@ -646,8 +651,13 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const source = canvasRef.current;
           if (!source) return false;
           if (cleanRecordingRef.current) {
-            await cleanRecordingRef.current.stopAndFlush();
+            const previous = cleanRecordingRef.current;
             cleanRecordingRef.current = null;
+            try {
+              await previous.stopAndFlush();
+            } catch {
+              previous.detachOnly();
+            }
           }
 
           const { width: outputWidth, height: outputHeight } = normalizeEvenDimensions(
@@ -679,7 +689,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const loadWaitDeadline = Date.now() + 2_000;
           while (
             getBaseFrameId(currentFrameIdRef.current) === lockedFrameId &&
-            loadedFrameKeyRef.current !== currentFrameIdRef.current &&
+            loadedFrameKeyRef.current !==
+              getExpectedLoadedFrameKey(currentFrameIdRef.current, canvasRef.current) &&
             Date.now() < loadWaitDeadline
           ) {
             await new Promise<void>((resolve) => window.setTimeout(resolve, 25));
@@ -719,15 +730,20 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
               // or mid-load blank canvases during frame switches.
               if (isPlayingRef.current) return;
               if (getBaseFrameId(currentFrameIdRef.current) !== controller.targetFrameId) return;
-              if (loadedFrameKeyRef.current !== currentFrameIdRef.current) return;
+              const liveCanvas = canvasRef.current;
+              if (!liveCanvas) return;
+              if (
+                loadedFrameKeyRef.current !==
+                getExpectedLoadedFrameKey(currentFrameIdRef.current, liveCanvas)
+              ) {
+                return;
+              }
 
               if (controller.capturing) {
                 controller.pendingCapture = true;
                 controller.pendingForce = controller.pendingForce || force;
                 return;
               }
-              const liveCanvas = canvasRef.current;
-              if (!liveCanvas) return;
 
               controller.capturing = true;
               try {
@@ -740,18 +756,19 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
                   return;
                 }
 
+                const currentCanvas = canvasRef.current;
+                if (!currentCanvas) return;
+
                 // Double-check frame lock right before copying pixels from the drawing canvas.
                 if (
                   controller.disposed ||
                   isPlayingRef.current ||
                   getBaseFrameId(currentFrameIdRef.current) !== controller.targetFrameId ||
-                  loadedFrameKeyRef.current !== currentFrameIdRef.current
+                  loadedFrameKeyRef.current !==
+                    getExpectedLoadedFrameKey(currentFrameIdRef.current, currentCanvas)
                 ) {
                   return;
                 }
-
-                const currentCanvas = canvasRef.current;
-                if (!currentCanvas) return;
 
                 // Render ONLY the background color + user's drawing raster layer (`canvasRef`).
                 // Reference images, imported layers, overlays, onion skin, and UI are NEVER drawn here.
@@ -925,9 +942,20 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           cleanRecordingRef.current = controller;
 
           // Capture the initial checkpoint immediately and confirm it persisted.
-          await controller.capture(true);
-          await waitWithTimeout(controller.writeQueue, 10_000);
-          return controller.savedCount > 0;
+          try {
+            await controller.capture(true);
+            await waitWithTimeout(controller.writeQueue, 10_000);
+          } catch {
+            // Handled below via savedCount check and guaranteed cleanup.
+          }
+          if (controller.savedCount <= 0) {
+            controller.detachOnly();
+            if (cleanRecordingRef.current === controller) {
+              cleanRecordingRef.current = null;
+            }
+            return false;
+          }
+          return true;
         },
 
         pauseCleanRecording: async () => {
