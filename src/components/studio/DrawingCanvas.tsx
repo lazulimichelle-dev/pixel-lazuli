@@ -1149,10 +1149,15 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       ctx.restore();
     };
 
-    const getSoftShadeRadius = () => Math.max(4, strokeSize * 1.4);
+    const getSoftShadeRadius = () => {
+      const blend = Math.min(1, Math.max(0, (strokeSize - 4) / 16));
+      const factor = 0.55 + blend * 0.85;
+      return Math.max(0.5, strokeSize * factor);
+    };
 
     const getSoftShadeDab = (radius: number): HTMLCanvasElement => {
-      const size = Math.max(8, Math.ceil(radius * 2));
+      const dabScale = radius < 8 ? 4 : 2;
+      const size = Math.max(4, Math.ceil(radius * dabScale));
       const key = `${color}|${size}`;
       const cached = softShadeDabRef.current;
       if (cached && cached.key === key) return cached.canvas;
@@ -1198,7 +1203,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       const dx = to.x - from.x;
       const dy = to.y - from.y;
       const dist = Math.hypot(dx, dy);
-      const step = Math.max(1.5, radius * 0.28);
+      const step = Math.max(0.4, radius * 0.28);
       const count = Math.max(1, Math.ceil(dist / step));
       const d = radius * 2;
       for (let i = 1; i <= count; i++) {
@@ -1218,7 +1223,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       const approxLen =
         Math.hypot(ctrl.x - start.x, ctrl.y - start.y) +
         Math.hypot(end.x - ctrl.x, end.y - ctrl.y);
-      const step = Math.max(1.5, radius * 0.28);
+      const step = Math.max(0.4, radius * 0.28);
       const count = Math.max(1, Math.ceil(approxLen / step));
       const d = radius * 2;
       for (let i = 1; i <= count; i++) {
