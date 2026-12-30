@@ -299,6 +299,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const activeStrokeModeRef = useRef<'direct' | 'preview' | 'preview-rebuild' | 'eraser-rebuild' | null>(null);
     const previewCompositeAlphaRef = useRef<number>(1);
     const lastMidRef = useRef<{ x: number; y: number } | null>(null);
+    const eraserRingRef = useRef<HTMLDivElement>(null);
     const shapeStartRef = useRef<Point | null>(null);
     const snapshotBeforeStrokeRef = useRef<ImageData | null>(null);
     const dragElementRef = useRef<{ pointerId: number; id: string; lastX: number; lastY: number } | null>(null);
@@ -509,6 +510,12 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       }
       redrawBezierPreview();
     }, [tool, color, strokeSize, opacity, zoom, redrawBezierPreview, clearBezierPathState]);
+
+    useEffect(() => {
+      if (tool !== 'eraser' || isPlaying) {
+        if (eraserRingRef.current) eraserRingRef.current.style.display = 'none';
+      }
+    }, [tool, isPlaying]);
 
     useEffect(() => {
       if (bezierStateRef.current.nodes.length > 0 || bezierDragRef.current) {
@@ -937,15 +944,82 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       return { x, y, pressure };
     };
 
+    const eraserDiameter = Math.max(2, strokeSize * 1.4);
+
+    const applyEraserStyle = (ctx: CanvasRenderingContext2D) => {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = 'rgba(0,0,0,1)';
+      ctx.fillStyle = 'rgba(0,0,0,1)';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = eraserDiameter;
+      ctx.shadowBlur = 0;
+      ctx.shadowColor = 'transparent';
+      ctx.filter = 'none';
+    };
+
+    const eraseDot = (ctx: CanvasRenderingContext2D, pt: { x: number; y: number }) => {
+      ctx.save();
+      applyEraserStyle(ctx);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, eraserDiameter / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const eraseSegment = (
+      ctx: CanvasRenderingContext2D,
+      from: { x: number; y: number },
+      to: { x: number; y: number }
+    ) => {
+      ctx.save();
+      applyEraserStyle(ctx);
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const dist = Math.hypot(dx, dy);
+      const r = eraserDiameter / 2;
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+      const step = Math.max(1, r * 0.5);
+      if (dist > step) {
+        const count = Math.ceil(dist / step);
+        ctx.beginPath();
+        for (let i = 0; i <= count; i++) {
+          const t = i / count;
+          const x = from.x + dx * t;
+          const y = from.y + dy * t;
+          ctx.moveTo(x + r, y);
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+        }
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(to.x, to.y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    const updateEraserRing = (pt: { x: number; y: number } | null) => {
+      const ring = eraserRingRef.current;
+      if (!ring) return;
+      if (!pt || tool !== 'eraser' || isPlaying) {
+        ring.style.display = 'none';
+        return;
+      }
+      ring.style.display = 'block';
+      ring.style.left = `${pt.x}px`;
+      ring.style.top = `${pt.y}px`;
+    };
+
     const applyStrokeStyle = (ctx: CanvasRenderingContext2D, activeTool: DrawingTool, pressure = 0.5) => {
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       if (activeTool === 'eraser') {
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.strokeStyle = 'rgba(0,0,0,1)';
-        ctx.fillStyle = 'rgba(0,0,0,1)';
-        ctx.globalAlpha = 1;
-        ctx.lineWidth = strokeSize * 1.4;
+        applyEraserStyle(ctx);
       } else if (activeTool === 'pencil') {
         ctx.globalCompositeOperation = 'source-over';
         ctx.strokeStyle = color;
@@ -1033,6 +1107,18 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       };
 
       ctx.save();
+      if (activeTool === 'eraser') {
+        applyEraserStyle(ctx);
+        if (stablePoints.length === 1) {
+          ctx.beginPath();
+          ctx.arc(stablePoints[0].x, stablePoints[0].y, eraserDiameter / 2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          tracePath();
+        }
+        ctx.restore();
+        return;
+      }
       ctx.globalCompositeOperation = 'source-over';
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
@@ -1570,29 +1656,28 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             tool === 'ultraFinePencil') &&
             opacity >= 0.99);
 
-        if (stabilizer > 0) {
-          if (tool === 'eraser') {
-            activeStrokeModeRef.current = 'eraser-rebuild';
+        if (tool === 'eraser') {
+          activeStrokeModeRef.current = 'direct';
+          previewCompositeAlphaRef.current = 1;
+          updateEraserRing(pt);
+          eraseDot(ctx, pt);
+        } else if (stabilizer > 0) {
+          const preview = previewCanvasRef.current;
+          const pCtx = preview?.getContext('2d');
+          if (preview && pCtx) {
+            activeStrokeModeRef.current = 'preview-rebuild';
             previewCompositeAlphaRef.current = 1;
-            drawSmoothPath(ctx, pointsRef.current, tool);
+            preview.style.opacity = '';
+            pCtx.clearRect(0, 0, preview.width, preview.height);
+            drawSmoothPath(pCtx, pointsRef.current, tool);
           } else {
-            const preview = previewCanvasRef.current;
-            const pCtx = preview?.getContext('2d');
-            if (preview && pCtx) {
-              activeStrokeModeRef.current = 'preview-rebuild';
-              previewCompositeAlphaRef.current = 1;
-              preview.style.opacity = '';
-              pCtx.clearRect(0, 0, preview.width, preview.height);
-              drawSmoothPath(pCtx, pointsRef.current, tool);
-            } else {
-              activeStrokeModeRef.current = 'eraser-rebuild';
-              drawSmoothPath(ctx, pointsRef.current, tool);
-            }
+            activeStrokeModeRef.current = 'eraser-rebuild';
+            drawSmoothPath(ctx, pointsRef.current, tool);
           }
         } else if (isOpaqueSimple) {
           activeStrokeModeRef.current = 'direct';
           previewCompositeAlphaRef.current = 1;
-          drawStrokeDotAt(ctx, pt, tool, tool === 'eraser' ? 1 : opacity);
+          drawStrokeDotAt(ctx, pt, tool, opacity);
         } else {
           const preview = previewCanvasRef.current;
           const pCtx = preview?.getContext('2d');
@@ -1717,6 +1802,10 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         return;
       }
 
+      if (tool === 'eraser' && !isPlaying) {
+        updateEraserRing(clientToCanvasPoint(e.clientX, e.clientY, 0.5));
+      }
+
       if (!isDrawingRef.current || isPlaying) return;
 
       if (
@@ -1744,11 +1833,29 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         typeof nativeEv.getCoalescedEvents === 'function' ? nativeEv.getCoalescedEvents() : [];
       const samples = coalesced.length > 0 ? coalesced : [nativeEv];
 
+      if (tool === 'eraser') {
+        for (let i = 0; i < samples.length; i++) {
+          const ev = samples[i];
+          const pt = clientToCanvasPoint(ev.clientX, ev.clientY, 1);
+          const pts = pointsRef.current;
+          const prev = pts[pts.length - 1];
+          if (prev && prev.x === pt.x && prev.y === pt.y) continue;
+          pts.push(pt);
+          if (!prev) {
+            eraseDot(ctx, pt);
+          } else {
+            eraseSegment(ctx, prev, pt);
+          }
+          lastMidRef.current = { x: pt.x, y: pt.y };
+        }
+        return;
+      }
+
       if (mode === 'direct' || mode === 'preview') {
         const targetCtx =
           mode === 'preview' ? previewCanvasRef.current?.getContext('2d') : ctx;
         if (!targetCtx) return;
-        const baseAlpha = mode === 'preview' ? 1 : tool === 'eraser' ? 1 : opacity;
+        const baseAlpha = mode === 'preview' ? 1 : opacity;
 
         for (let i = 0; i < samples.length; i++) {
           const ev = samples[i];
@@ -1849,6 +1956,16 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         shapeStartRef.current = null;
         const pCtx = previewCanvasRef.current?.getContext('2d');
         pCtx?.clearRect(0, 0, width, height);
+      } else if (tool === 'eraser' && mode === 'direct') {
+        const pt = clientToCanvasPoint(e.clientX, e.clientY, 1);
+        const pts = pointsRef.current;
+        const prev = pts[pts.length - 1];
+        if (prev && (prev.x !== pt.x || prev.y !== pt.y)) {
+          eraseSegment(ctx, prev, pt);
+        }
+        if (e.pointerType === 'touch') {
+          updateEraserRing(null);
+        }
       } else if (mode === 'direct' || mode === 'preview') {
         const targetCtx =
           mode === 'preview' ? previewCanvasRef.current?.getContext('2d') : ctx;
@@ -1856,7 +1973,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         if (targetCtx && pts.length >= 2) {
           const last = pts[pts.length - 1];
           const startMid = lastMidRef.current ?? last;
-          const baseAlpha = mode === 'preview' ? 1 : tool === 'eraser' ? 1 : opacity;
+          const baseAlpha = mode === 'preview' ? 1 : opacity;
           drawStrokeQuadSegment(targetCtx, startMid, last, last, tool, pts.length, baseAlpha);
         }
         if (mode === 'preview') {
@@ -1913,6 +2030,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       lastMidRef.current = null;
       previewCompositeAlphaRef.current = 1;
       resetPreviewCanvas();
+      updateEraserRing(null);
       if (mode === 'direct' || mode === 'eraser-rebuild') {
         const canvas = canvasRef.current;
         const ctx = canvas?.getContext('2d', { willReadFrequently: true });
@@ -1949,6 +2067,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         onPointerMove={handlePointerMove}
         onPointerUp={finishPointer}
         onPointerCancel={cancelActivePointer}
+        onPointerLeave={() => updateEraserRing(null)}
         onLostPointerCapture={cancelActivePointer}
         onWheel={handleWheel}
         style={{ touchAction: 'none' }}
@@ -2068,6 +2187,20 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             width={width}
             height={height}
             className="pointer-events-none absolute inset-0 w-full h-full block"
+          />
+
+          {/* Exact 1:1 Eraser Size Ring */}
+          <div
+            ref={eraserRingRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute z-30 rounded-full border border-white shadow-[0_0_0_1px_rgba(15,23,42,0.85)]"
+            style={{
+              display: 'none',
+              width: `${eraserDiameter}px`,
+              height: `${eraserDiameter}px`,
+              borderWidth: `${Math.max(1, 1.5 / Math.max(0.2, zoom))}px`,
+              transform: 'translate(-50%, -50%)',
+            }}
           />
         </div>
       </div>
