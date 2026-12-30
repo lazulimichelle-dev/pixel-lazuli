@@ -28,6 +28,60 @@ export const STUDIO_SWATCHES = [
   '#94A3B8',
 ];
 
+const PALETTE_FAMILIES: { label: string; colors: { hex: string; name?: string }[] }[] = [
+  {
+    label: 'Paleta Lazúli',
+    colors: STUDIO_SWATCHES.map((hex) => ({ hex })),
+  },
+  {
+    label: 'Marrons',
+    colors: ['#3B2314', '#5C3A21', '#704020', '#8B5A2B', '#A67C52', '#C89B6D'].map((hex) => ({ hex })),
+  },
+  {
+    label: 'Pele',
+    colors: ['#FFE0BD', '#FFCD94', '#EAC086', '#D19A66', '#A9744F', '#7C4A2D'].map((hex) => ({ hex })),
+  },
+  {
+    label: 'Cabelo',
+    colors: [
+      { hex: '#F7E7B4', name: 'Loiro claro' },
+      { hex: '#EBCB8B', name: 'Loiro' },
+      { hex: '#D9A441', name: 'Dourado' },
+      { hex: '#B5521F', name: 'Ruivo' },
+      { hex: '#1B1F2A', name: 'Preto azulado' },
+    ],
+  },
+  {
+    label: 'Vermelhos e rosas',
+    colors: ['#7A1020', '#C9184A', '#FF4D6D', '#FF8FA3', '#FFC2D1'].map((hex) => ({ hex })),
+  },
+  {
+    label: 'Azuis e roxos escuros',
+    colors: ['#0B1026', '#14213D', '#1D3557', '#3A0CA3', '#7209B7'].map((hex) => ({ hex })),
+  },
+  {
+    label: 'Cinzas',
+    colors: ['#212529', '#495057', '#868E96', '#CED4DA', '#F1F3F5'].map((hex) => ({ hex })),
+  },
+];
+
+const normalizeHexInput = (raw: string): string | null => {
+  const cleaned = raw.trim().replace(/^#/, '').toUpperCase();
+  if (/^[0-9A-F]{3}$/.test(cleaned)) {
+    return (
+      '#' +
+      cleaned
+        .split('')
+        .map((ch) => ch + ch)
+        .join('')
+    );
+  }
+  if (/^[0-9A-F]{6}$/.test(cleaned)) {
+    return '#' + cleaned;
+  }
+  return null;
+};
+
 
 const mixHexColors = (first: string, second: string, secondRatio: number) => {
   const parse = (hex: string) => {
@@ -85,7 +139,12 @@ export const ColorBrushSheet: React.FC<ColorBrushSheetProps> = ({
   const [mixColorA, setMixColorA] = React.useState(color);
   const [mixColorB, setMixColorB] = React.useState('#FFFFFF');
   const [mixRatio, setMixRatio] = React.useState(50);
+  const [hexInput, setHexInput] = React.useState(color.toUpperCase());
   const mixedColor = mixHexColors(mixColorA, mixColorB, mixRatio);
+
+  React.useEffect(() => {
+    setHexInput(color.toUpperCase());
+  }, [color]);
 
   if (!open) return null;
 
@@ -215,44 +274,99 @@ export const ColorBrushSheet: React.FC<ColorBrushSheetProps> = ({
 
         {/* Cores */}
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Paleta Lazúli</span>
-            <label className="flex items-center gap-2 text-xs font-medium text-blue-600 dark:text-blue-400 cursor-pointer min-h-[44px] px-2">
-              <span>Cor livre</span>
+            <div className="flex items-center gap-2">
               <input
-                type="color"
-                value={color}
-                onChange={(e) => onColorChange(e.target.value.toUpperCase())}
-                className="w-8 h-8 rounded-lg border-0 bg-transparent cursor-pointer"
+                type="text"
+                inputMode="text"
+                aria-label="Código hexadecimal da cor"
+                placeholder="#704020"
+                maxLength={7}
+                value={hexInput}
+                onChange={(e) => {
+                  const val = e.target.value.toUpperCase();
+                  setHexInput(val);
+                  const normalized = normalizeHexInput(val);
+                  if (normalized && val.replace(/^#/, '').length === 6) {
+                    onColorChange(normalized);
+                  }
+                }}
+                onBlur={() => {
+                  const normalized = normalizeHexInput(hexInput);
+                  if (normalized) {
+                    setHexInput(normalized);
+                    onColorChange(normalized);
+                  } else {
+                    setHexInput(color.toUpperCase());
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const normalized = normalizeHexInput(hexInput);
+                    if (normalized) {
+                      setHexInput(normalized);
+                      onColorChange(normalized);
+                    }
+                  }
+                }}
+                className="w-24 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 text-xs font-mono text-slate-900 dark:text-slate-100 uppercase outline-none focus:border-blue-500"
               />
-            </label>
+              <label className="flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 cursor-pointer min-h-[44px] px-1">
+                <span>Cor livre</span>
+                <input
+                  type="color"
+                  value={normalizeHexInput(color) || '#000000'}
+                  onChange={(e) => onColorChange(e.target.value.toUpperCase())}
+                  className="w-8 h-8 rounded-lg border-0 bg-transparent cursor-pointer"
+                />
+              </label>
+            </div>
           </div>
-          <div className="grid grid-cols-7 gap-2">
-            {STUDIO_SWATCHES.map((swatch) => {
-              const active = color.toUpperCase() === swatch.toUpperCase();
-              return (
-                <button
-                  key={swatch}
-                  type="button"
-                  aria-label={`Selecionar cor ${swatch}`}
-                  onClick={() => onColorChange(swatch)}
-                  style={{ backgroundColor: swatch }}
-                  className={`min-h-[44px] rounded-xl border transition-transform active:scale-95 flex items-center justify-center ${
-                    active
-                      ? 'ring-2 ring-blue-500 ring-offset-2 ring-offset-white dark:ring-offset-[#111930] border-white/40'
-                      : 'border-slate-300 dark:border-slate-700'
-                  }`}
-                >
-                  {active && (
-                    <Check
-                      className={`w-4 h-4 ${
-                        swatch === '#FFFFFF' || swatch === '#F59E0B' ? 'text-slate-900' : 'text-white'
-                      }`}
-                    />
-                  )}
-                </button>
-              );
-            })}
+
+          <div className="space-y-3">
+            {PALETTE_FAMILIES.map((family) => (
+              <div key={family.label} className="space-y-1.5">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {family.label}
+                </p>
+                <div className="grid grid-cols-7 gap-2">
+                  {family.colors.map(({ hex, name }) => {
+                    const active = color.toUpperCase() === hex.toUpperCase();
+                    const isLight =
+                      hex === '#FFFFFF' ||
+                      hex === '#F59E0B' ||
+                      hex === '#FFE0BD' ||
+                      hex === '#FFCD94' ||
+                      hex === '#EAC086' ||
+                      hex === '#F7E7B4' ||
+                      hex === '#EBCB8B' ||
+                      hex === '#FFC2D1' ||
+                      hex === '#CED4DA' ||
+                      hex === '#F1F3F5';
+                    return (
+                      <button
+                        key={`${family.label}-${hex}`}
+                        type="button"
+                        title={name ? `${name} (${hex})` : hex}
+                        aria-label={name ? `Selecionar ${name} ${hex}` : `Selecionar cor ${hex}`}
+                        onClick={() => onColorChange(hex)}
+                        style={{ backgroundColor: hex }}
+                        className={`min-h-[44px] rounded-xl border transition-transform active:scale-95 flex items-center justify-center ${
+                          active
+                            ? 'ring-2 ring-blue-500 ring-offset-2 ring-offset-white dark:ring-offset-[#111930] border-white/40'
+                            : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        {active && (
+                          <Check className={`w-4 h-4 ${isLight ? 'text-slate-900' : 'text-white'}`} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
 
           {recentColors.length > 0 && (

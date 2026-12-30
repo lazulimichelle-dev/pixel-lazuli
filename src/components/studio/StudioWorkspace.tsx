@@ -165,14 +165,36 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [tool, setTool] = useState<DrawingTool>('brush');
   const [canvasRevision, setCanvasRevision] = useState(0);
   const [color, setColor] = useState<string>(preferences.recentColors[0] || '#2563EB');
-  const [strokeSize, setStrokeSize] = useState<number>(8);
+  const [toolSettings, setToolSettings] = useState<
+    Partial<Record<DrawingTool, { strokeSize: number; opacity: number }>>
+  >({});
+  const activeToolSettings = toolSettings[tool] || { strokeSize: 8, opacity: 1 };
+  const strokeSize = activeToolSettings.strokeSize;
+  const opacity = activeToolSettings.opacity;
+  const setStrokeSize = useCallback(
+    (nextSize: number) => {
+      setToolSettings((prev) => ({
+        ...prev,
+        [tool]: { ...(prev[tool] || { strokeSize: 8, opacity: 1 }), strokeSize: nextSize },
+      }));
+    },
+    [tool]
+  );
+  const setOpacity = useCallback(
+    (nextOpacity: number) => {
+      setToolSettings((prev) => ({
+        ...prev,
+        [tool]: { ...(prev[tool] || { strokeSize: 8, opacity: 1 }), opacity: nextOpacity },
+      }));
+    },
+    [tool]
+  );
   const [ultraFineSize, setUltraFineSize] = useState<number>(ULTRA_FINE_DEFAULT);
   const [bezierState, setBezierState] = useState<BezierUiSummary>({
     nodeCount: 0,
     closed: false,
     filled: false,
   });
-  const [opacity, setOpacity] = useState<number>(1);
 
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);

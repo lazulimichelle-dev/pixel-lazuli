@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DrawingTool, SceneElement } from '../../types/studio';
 import { floodFillImageData, loadImage, rgbToHex } from '../../utils/canvasHelpers';
 import {
@@ -195,6 +195,16 @@ async function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promi
 }
 
 const MAX_HISTORY = 30;
+const MAX_BACKING_PIXELS = 2_400_000;
+
+function computeEffectiveDpr(logicalW: number, logicalH: number): number {
+  const safeW = Math.max(1, logicalW);
+  const safeH = Math.max(1, logicalH);
+  const deviceDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  const clampedDevice = Math.max(1, Math.min(2, deviceDpr));
+  const maxDprForBudget = Math.sqrt(MAX_BACKING_PIXELS / (safeW * safeH));
+  return Math.max(1, Math.min(clampedDevice, maxDprForBudget));
+}
 
 export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvasProps>(
   function DrawingCanvas(
@@ -236,6 +246,32 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const containerRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+    const effectiveDpr = useMemo(() => computeEffectiveDpr(width, height), [width, height]);
+    const backingWidth = Math.max(1, Math.round(width * effectiveDpr));
+    const backingHeight = Math.max(1, Math.round(height * effectiveDpr));
+    const scaleX = backingWidth / Math.max(1, width);
+    const scaleY = backingHeight / Math.max(1, height);
+    const maxHistory = backingWidth * backingHeight > 1_200_000 ? 15 : MAX_HISTORY;
+
+    const setupLogicalTransform = useCallback(
+      (ctx: CanvasRenderingContext2D | null | undefined) => {
+        if (!ctx) return;
+        ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+      },
+      [scaleX, scaleY]
+    );
+
+    const clearCanvasPixels = useCallback((target: HTMLCanvasElement | null | undefined) => {
+      if (!target) return;
+      const tCtx = target.getContext('2d');
+      if (!tCtx) return;
+      tCtx.save();
+      tCtx.setTransform(1, 0, 0, 1, 0, 0);
+      tCtx.clearRect(0, 0, target.width, target.height);
+      tCtx.restore();
+    }, []);
     const cleanRecordingRef = useRef<ActiveCaptureController | null>(null);
     const currentFrameIdRef = useRef(frameId);
     const isPlayingRef = useRef(isPlaying);
@@ -325,13 +361,14 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       if (!canvas) return 1 / Math.max(0.2, zoom);
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return 1 / Math.max(0.2, zoom);
-      return Math.max(canvas.width / rect.width, canvas.height / rect.height);
-    }, [zoom]);
+      return Math.max((canvas.width / scaleX) / rect.width, (canvas.height / scaleY) / rect.height);
+    }, [scaleX, scaleY, zoom]);
 
     const redrawBezierPreview = useCallback(() => {
       const preview = previewCanvasRef.current;
       const pCtx = preview?.getContext('2d');
       if (!pCtx) return;
+      setupLogicalTransform(pCtx);
       renderBezierPreview(
         pCtx,
         width,
@@ -340,7 +377,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         { color, strokeSize, opacity },
         getUiScale()
       );
-    }, [width, height, color, strokeSize, opacity, getUiScale]);
+    }, [width, height, color, strokeSize, opacity, getUiScale, setupLogicalTransform]);
 
     const updateBezierState = useCallback(
       (next: BezierPathState) => {
@@ -356,9 +393,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       lastTapLastAnchorRef.current = null;
       bezierStateRef.current = EMPTY_BEZIER_STATE;
       onBezierStateChangeRef.current?.(summarizeBezierState(EMPTY_BEZIER_STATE));
-      const pCtx = previewCanvasRef.current?.getContext('2d');
-      pCtx?.clearRect(0, 0, width, height);
-    }, [width, height]);
+      clearCanvasPixels(previewCanvasRef.current);
+    }, [clearCanvasPixels]);
 
     const emitHistoryFlags = useCallback(() => {
       onHistoryStateChange(
@@ -371,14 +407,14 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       (imgData: ImageData) => {
         const sliced = historyRef.current.slice(0, historyIdxRef.current + 1);
         sliced.push(imgData);
-        if (sliced.length > MAX_HISTORY) {
+        if (sliced.length > maxHistory) {
           sliced.shift();
         }
         historyRef.current = sliced;
         historyIdxRef.current = sliced.length - 1;
         emitHistoryFlags();
       },
-      [emitHistoryFlags]
+      [emitHistoryFlags, maxHistory]
     );
 
     const fitCanvasToContainer = useCallback(() => {
@@ -442,19 +478,22 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
 
-      // Always redraw during playback, or when switching frames
-      if (!isPlaying && loadedFrameKeyRef.current === frameId) {
+      // Always redraw during playback, or when switching frames / backing resolution
+      if (!isPlaying && loadedFrameKeyRef.current === `${frameId}@${backingWidth}x${backingHeight}`) {
+        setupLogicalTransform(ctx);
         return;
       }
 
       let cancelled = false;
       loadedFrameKeyRef.current = '';
-      ctx.clearRect(0, 0, width, height);
+      setupLogicalTransform(ctx);
+      clearCanvasPixels(canvas);
       const load = async () => {
         if (frameImageDataUrl) {
           try {
             const img = await loadImage(frameImageDataUrl);
             if (cancelled) return;
+            setupLogicalTransform(ctx);
             ctx.drawImage(img, 0, 0, width, height);
           } catch {
             // ignore
@@ -463,8 +502,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         if (cancelled) return;
 
         if (!isPlaying) {
-          loadedFrameKeyRef.current = frameId;
-          const initialSnap = ctx.getImageData(0, 0, width, height);
+          loadedFrameKeyRef.current = `${frameId}@${backingWidth}x${backingHeight}`;
+          const initialSnap = ctx.getImageData(0, 0, canvas.width, canvas.height);
           historyRef.current = [initialSnap];
           historyIdxRef.current = 0;
           emitHistoryFlags();
@@ -475,7 +514,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       return () => {
         cancelled = true;
       };
-    }, [frameId, frameImageDataUrl, width, height, isPlaying, emitHistoryFlags]);
+    }, [frameId, frameImageDataUrl, width, height, backingWidth, backingHeight, isPlaying, emitHistoryFlags, setupLogicalTransform, clearCanvasPixels]);
 
     const commitCurrentCanvas = useCallback(() => {
       const canvas = canvasRef.current;
@@ -528,14 +567,15 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       if (current.nodes.length < 2) return false;
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return false;
+      if (!canvas || !ctx) return false;
+      setupLogicalTransform(ctx);
       const drew = rasterizeBezierPath(ctx, current, { color, strokeSize, opacity });
       if (!drew) return false;
       clearBezierPathState();
-      pushHistory(ctx.getImageData(0, 0, width, height));
+      pushHistory(ctx.getImageData(0, 0, canvas.width, canvas.height));
       commitCurrentCanvas();
       return true;
-    }, [color, strokeSize, opacity, width, height, clearBezierPathState, pushHistory, commitCurrentCanvas]);
+    }, [color, strokeSize, opacity, clearBezierPathState, pushHistory, commitCurrentCanvas, setupLogicalTransform]);
 
     useImperativeHandle(
       ref,
@@ -547,6 +587,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           if (!ctx) return;
           historyIdxRef.current -= 1;
           ctx.putImageData(historyRef.current[historyIdxRef.current], 0, 0);
+          setupLogicalTransform(ctx);
           emitHistoryFlags();
           commitCurrentCanvas();
         },
@@ -557,6 +598,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           if (!ctx) return;
           historyIdxRef.current += 1;
           ctx.putImageData(historyRef.current[historyIdxRef.current], 0, 0);
+          setupLogicalTransform(ctx);
           emitHistoryFlags();
           commitCurrentCanvas();
         },
@@ -565,8 +607,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           if (!canvas) return;
           const ctx = canvas.getContext('2d', { willReadFrequently: true });
           if (!ctx) return;
-          ctx.clearRect(0, 0, width, height);
-          pushHistory(ctx.getImageData(0, 0, width, height));
+          clearCanvasPixels(canvas);
+          setupLogicalTransform(ctx);
+          pushHistory(ctx.getImageData(0, 0, canvas.width, canvas.height));
           commitCurrentCanvas();
         },
         importImageUrl: async (url: string) => {
@@ -575,13 +618,14 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const ctx = canvas.getContext('2d', { willReadFrequently: true });
           if (!ctx) return;
           const img = await loadImage(url);
+          setupLogicalTransform(ctx);
           const scale = Math.min((width * 0.9) / img.width, (height * 0.9) / img.height, 1);
           const dw = img.width * scale;
           const dh = img.height * scale;
           const dx = (width - dw) / 2;
           const dy = (height - dh) / 2;
           ctx.drawImage(img, dx, dy, dw, dh);
-          pushHistory(ctx.getImageData(0, 0, width, height));
+          pushHistory(ctx.getImageData(0, 0, canvas.width, canvas.height));
           commitCurrentCanvas();
         },
         resetView: () => {
@@ -939,8 +983,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       if (!canvas) return { x: 0, y: 0, pressure };
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0, pressure };
-      const x = (clientX - rect.left) * (canvas.width / rect.width);
-      const y = (clientY - rect.top) * (canvas.height / rect.height);
+      // Convert once into logical canvas coordinates (matching ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0)).
+      const x = ((clientX - rect.left) * (canvas.width / rect.width)) / scaleX;
+      const y = ((clientY - rect.top) * (canvas.height / rect.height)) / scaleY;
       return { x, y, pressure };
     };
 
@@ -1024,9 +1069,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         ctx.globalCompositeOperation = 'source-over';
         ctx.strokeStyle = color;
         ctx.fillStyle = color;
-        ctx.globalAlpha = Math.max(0.15, opacity * 0.88);
-        const factor = pressure > 0 ? 0.65 + pressure * 0.7 : 1;
-        ctx.lineWidth = Math.max(1, strokeSize * 0.75 * factor);
+        ctx.globalAlpha = opacity;
+        const factor = pressure > 0 ? 0.72 + pressure * 0.56 : 1;
+        ctx.lineWidth = Math.max(1, strokeSize * 0.8 * factor);
       } else if (activeTool === 'marker') {
         ctx.globalCompositeOperation = 'source-over';
         ctx.strokeStyle = color;
@@ -1135,37 +1180,37 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             const randomB = ((Math.sin(seed * 1.73) * 24634.6345) % 1 + 1) % 1;
             const angle = randomA * Math.PI * 2;
             const distance = Math.sqrt(randomB) * spread;
-            ctx.globalAlpha = opacity * (0.18 + randomA * 0.32);
+            ctx.globalAlpha = opacity * (0.42 + randomA * 0.48);
             ctx.beginPath();
-            ctx.arc(point.x + Math.cos(angle) * distance, point.y + Math.sin(angle) * distance, 0.55 + randomB * 1.15, 0, Math.PI * 2);
+            ctx.arc(point.x + Math.cos(angle) * distance, point.y + Math.sin(angle) * distance, 0.6 + randomB * 1.25, 0, Math.PI * 2);
             ctx.fill();
           }
         });
       } else if (activeTool === 'crayon') {
-        ctx.globalAlpha = opacity * 0.78;
+        ctx.globalAlpha = opacity;
         ctx.lineWidth = Math.max(2, strokeSize * 1.05);
         tracePath();
-        // Fine irregular pigment flecks create a wax-crayon paper texture.
         const grainCount = Math.min(900, stablePoints.length * Math.max(4, Math.round(strokeSize * 0.8)));
         for (let i = 0; i < grainCount; i++) {
           const point = stablePoints[i % stablePoints.length];
           const seed = (i + 1) * 127.1;
           const a = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
           const b = ((Math.sin(seed * 2.17) * 24634.6345) % 1 + 1) % 1;
-          ctx.globalAlpha = opacity * (0.12 + a * 0.22);
+          ctx.globalAlpha = opacity * (0.55 + a * 0.35);
           ctx.beginPath();
-          ctx.arc(point.x + (a - 0.5) * strokeSize * 1.7, point.y + (b - 0.5) * strokeSize * 1.7, 0.45 + a * 0.75, 0, Math.PI * 2);
+          ctx.arc(point.x + (a - 0.5) * strokeSize * 1.5, point.y + (b - 0.5) * strokeSize * 1.5, 0.45 + a * 0.75, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (activeTool === 'coloredPencil') {
-        ctx.lineWidth = Math.max(1, strokeSize * 0.62);
-        ctx.globalAlpha = opacity * 0.32;
-        tracePath(-0.65, -0.45);
+        ctx.lineWidth = Math.max(1.2, strokeSize * 0.62);
+        ctx.globalAlpha = opacity * 0.42;
+        tracePath(-0.55, -0.35);
         tracePath(0.35, 0.35);
-        ctx.globalAlpha = opacity * 0.48;
+        ctx.lineWidth = Math.max(1.2, strokeSize * 0.75);
+        ctx.globalAlpha = opacity;
         tracePath();
       } else if (activeTool === 'charcoal') {
-        ctx.globalAlpha = opacity * 0.72;
+        ctx.globalAlpha = opacity;
         ctx.lineWidth = Math.max(2, strokeSize * 1.35);
         tracePath();
         const flecks = Math.min(500, stablePoints.length * 5);
@@ -1174,25 +1219,25 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const seed = (i + 1) * 53.17;
           const a = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
           const b = ((Math.sin(seed * 1.9) * 24634.6345) % 1 + 1) % 1;
-          ctx.globalAlpha = opacity * 0.2;
+          ctx.globalAlpha = opacity * 0.45;
           ctx.beginPath();
-          ctx.arc(point.x + (a - 0.5) * strokeSize * 1.8, point.y + (b - 0.5) * strokeSize * 1.8, 0.6 + a, 0, Math.PI * 2);
+          ctx.arc(point.x + (a - 0.5) * strokeSize * 1.65, point.y + (b - 0.5) * strokeSize * 1.65, 0.6 + a, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (activeTool === 'softBrush') {
-        ctx.globalAlpha = opacity * 0.2;
-        ctx.lineWidth = Math.max(5, strokeSize * 2.1);
-        tracePath();
-        ctx.globalAlpha = opacity * 0.36;
+        ctx.globalAlpha = opacity * 0.28;
         ctx.lineWidth = Math.max(3, strokeSize * 1.45);
         tracePath();
+        ctx.globalAlpha = opacity;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.1);
+        tracePath();
       } else if (activeTool === 'watercolor') {
-        ctx.globalAlpha = opacity * 0.2;
-        ctx.lineWidth = Math.max(2, strokeSize * 1.55);
-        tracePath(-0.5, 0.35);
-        ctx.globalAlpha = opacity * 0.3;
-        ctx.lineWidth = Math.max(2, strokeSize * 1.2);
-        tracePath(0.35, -0.25);
+        ctx.globalAlpha = opacity * 0.35;
+        ctx.lineWidth = Math.max(3, strokeSize * 1.45);
+        tracePath(-0.35, 0.25);
+        ctx.globalAlpha = opacity;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.15);
+        tracePath();
       } else if (activeTool === 'paintBrush') {
         ctx.globalAlpha = opacity;
         ctx.lineWidth = Math.max(2, strokeSize * 1.8);
@@ -1244,19 +1289,19 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const randomB = ((Math.sin(seed * 1.73) * 24634.6345) % 1 + 1) % 1;
           const angle = randomA * Math.PI * 2;
           const distance = Math.sqrt(randomB) * spread;
-          ctx.globalAlpha = baseAlpha * (0.18 + randomA * 0.32);
+          ctx.globalAlpha = baseAlpha * (0.42 + randomA * 0.48);
           ctx.beginPath();
-          ctx.arc(pt.x + Math.cos(angle) * distance, pt.y + Math.sin(angle) * distance, 0.55 + randomB * 1.15, 0, Math.PI * 2);
+          ctx.arc(pt.x + Math.cos(angle) * distance, pt.y + Math.sin(angle) * distance, 0.6 + randomB * 1.25, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (activeTool === 'softBrush') {
-        ctx.globalAlpha = baseAlpha * 0.2;
+        ctx.globalAlpha = baseAlpha * 0.28;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, Math.max(2.5, strokeSize * 1.05), 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, Math.max(1.5, strokeSize * 0.725), 0, Math.PI * 2);
         ctx.fill();
-        ctx.globalAlpha = baseAlpha * 0.36;
+        ctx.globalAlpha = baseAlpha;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, Math.max(1.5, strokeSize * 0.72), 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.55), 0, Math.PI * 2);
         ctx.fill();
       } else if (activeTool === 'ultraFinePencil') {
         ctx.globalAlpha = baseAlpha;
@@ -1265,24 +1310,28 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         ctx.arc(pt.x, pt.y, Math.max(0.35, w / 2), 0, Math.PI * 2);
         ctx.fill();
       } else if (activeTool === 'crayon') {
-        ctx.globalAlpha = baseAlpha * 0.78;
+        ctx.globalAlpha = baseAlpha;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.52), 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.525), 0, Math.PI * 2);
         ctx.fill();
       } else if (activeTool === 'coloredPencil') {
-        ctx.globalAlpha = baseAlpha * 0.48;
+        ctx.globalAlpha = baseAlpha;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, Math.max(0.6, strokeSize * 0.31), 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, Math.max(0.6, strokeSize * 0.375), 0, Math.PI * 2);
         ctx.fill();
       } else if (activeTool === 'charcoal') {
-        ctx.globalAlpha = baseAlpha * 0.72;
+        ctx.globalAlpha = baseAlpha;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.67), 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.675), 0, Math.PI * 2);
         ctx.fill();
       } else if (activeTool === 'watercolor') {
-        ctx.globalAlpha = baseAlpha * 0.3;
+        ctx.globalAlpha = baseAlpha * 0.35;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.65), 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, Math.max(1.5, strokeSize * 0.725), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = baseAlpha;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.575), 0, Math.PI * 2);
         ctx.fill();
       } else if (activeTool === 'paintBrush') {
         ctx.globalAlpha = baseAlpha;
@@ -1331,13 +1380,13 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const randomB = ((Math.sin(seed * 1.73) * 24634.6345) % 1 + 1) % 1;
           const angle = randomA * Math.PI * 2;
           const distance = Math.sqrt(randomB) * spread;
-          ctx.globalAlpha = baseAlpha * (0.18 + randomA * 0.32);
+          ctx.globalAlpha = baseAlpha * (0.42 + randomA * 0.48);
           ctx.beginPath();
-          ctx.arc(endMid.x + Math.cos(angle) * distance, endMid.y + Math.sin(angle) * distance, 0.55 + randomB * 1.15, 0, Math.PI * 2);
+          ctx.arc(endMid.x + Math.cos(angle) * distance, endMid.y + Math.sin(angle) * distance, 0.6 + randomB * 1.25, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (activeTool === 'crayon') {
-        ctx.globalAlpha = baseAlpha * 0.78;
+        ctx.globalAlpha = baseAlpha;
         ctx.lineWidth = Math.max(2, strokeSize * 1.05);
         traceQuad();
         const grainCount = Math.max(4, Math.min(18, Math.round(strokeSize * 0.8)));
@@ -1345,45 +1394,46 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const seed = (pointIndex * 31 + i + 1) * 127.1;
           const a = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
           const b = ((Math.sin(seed * 2.17) * 24634.6345) % 1 + 1) % 1;
-          ctx.globalAlpha = baseAlpha * (0.12 + a * 0.22);
+          ctx.globalAlpha = baseAlpha * (0.55 + a * 0.35);
           ctx.beginPath();
-          ctx.arc(ctrlPt.x + (a - 0.5) * strokeSize * 1.7, ctrlPt.y + (b - 0.5) * strokeSize * 1.7, 0.45 + a * 0.75, 0, Math.PI * 2);
+          ctx.arc(ctrlPt.x + (a - 0.5) * strokeSize * 1.5, ctrlPt.y + (b - 0.5) * strokeSize * 1.5, 0.45 + a * 0.75, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (activeTool === 'coloredPencil') {
-        ctx.lineWidth = Math.max(1, strokeSize * 0.62);
-        ctx.globalAlpha = baseAlpha * 0.32;
-        traceQuad(-0.65, -0.45);
+        ctx.lineWidth = Math.max(1.2, strokeSize * 0.62);
+        ctx.globalAlpha = baseAlpha * 0.42;
+        traceQuad(-0.55, -0.35);
         traceQuad(0.35, 0.35);
-        ctx.globalAlpha = baseAlpha * 0.48;
+        ctx.lineWidth = Math.max(1.2, strokeSize * 0.75);
+        ctx.globalAlpha = baseAlpha;
         traceQuad();
       } else if (activeTool === 'charcoal') {
-        ctx.globalAlpha = baseAlpha * 0.72;
+        ctx.globalAlpha = baseAlpha;
         ctx.lineWidth = Math.max(2, strokeSize * 1.35);
         traceQuad();
         for (let i = 0; i < 5; i++) {
           const seed = (pointIndex * 11 + i + 1) * 53.17;
           const a = ((Math.sin(seed) * 43758.5453) % 1 + 1) % 1;
           const b = ((Math.sin(seed * 1.9) * 24634.6345) % 1 + 1) % 1;
-          ctx.globalAlpha = baseAlpha * 0.2;
+          ctx.globalAlpha = baseAlpha * 0.45;
           ctx.beginPath();
-          ctx.arc(ctrlPt.x + (a - 0.5) * strokeSize * 1.8, ctrlPt.y + (b - 0.5) * strokeSize * 1.8, 0.6 + a, 0, Math.PI * 2);
+          ctx.arc(ctrlPt.x + (a - 0.5) * strokeSize * 1.65, ctrlPt.y + (b - 0.5) * strokeSize * 1.65, 0.6 + a, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (activeTool === 'softBrush') {
-        ctx.globalAlpha = baseAlpha * 0.2;
-        ctx.lineWidth = Math.max(5, strokeSize * 2.1);
-        traceQuad();
-        ctx.globalAlpha = baseAlpha * 0.36;
+        ctx.globalAlpha = baseAlpha * 0.28;
         ctx.lineWidth = Math.max(3, strokeSize * 1.45);
         traceQuad();
+        ctx.globalAlpha = baseAlpha;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.1);
+        traceQuad();
       } else if (activeTool === 'watercolor') {
-        ctx.globalAlpha = baseAlpha * 0.2;
-        ctx.lineWidth = Math.max(2, strokeSize * 1.55);
-        traceQuad(-0.5, 0.35);
-        ctx.globalAlpha = baseAlpha * 0.3;
-        ctx.lineWidth = Math.max(2, strokeSize * 1.2);
-        traceQuad(0.35, -0.25);
+        ctx.globalAlpha = baseAlpha * 0.35;
+        ctx.lineWidth = Math.max(3, strokeSize * 1.45);
+        traceQuad(-0.35, 0.25);
+        ctx.globalAlpha = baseAlpha;
+        ctx.lineWidth = Math.max(2, strokeSize * 1.15);
+        traceQuad();
       } else if (activeTool === 'paintBrush') {
         ctx.globalAlpha = baseAlpha;
         ctx.lineWidth = Math.max(2, strokeSize * 1.8);
@@ -1405,7 +1455,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       if (!preview) return;
       preview.style.opacity = '';
       if (tool !== 'bezier') {
-        preview.getContext('2d')?.clearRect(0, 0, preview.width, preview.height);
+        clearCanvasPixels(preview);
       }
     };
 
@@ -1512,7 +1562,10 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         const rect = canvas.getBoundingClientRect();
         const hitRadius =
           rect.width > 0 && rect.height > 0
-            ? Math.max(22 * (canvas.width / rect.width), 22 * (canvas.height / rect.height))
+            ? Math.max(
+                (22 * (canvas.width / rect.width)) / scaleX,
+                (22 * (canvas.height / rect.height)) / scaleY
+              )
             : 22;
         if (Math.hypot(pt.x - activePivot.x, pt.y - activePivot.y) > hitRadius) return;
         rigDragRef.current = {
@@ -1538,8 +1591,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       }
 
       if (tool === 'eyedropper') {
-        const px = Math.max(0, Math.min(width - 1, Math.floor(pt.x)));
-        const py = Math.max(0, Math.min(height - 1, Math.floor(pt.y)));
+        const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(pt.x * scaleX)));
+        const py = Math.max(0, Math.min(canvas.height - 1, Math.floor(pt.y * scaleY)));
         const pixel = ctx.getImageData(px, py, 1, 1).data;
         if (pixel[3] > 10) {
           onPickColor(rgbToHex(pixel[0], pixel[1], pixel[2]));
@@ -1550,11 +1603,19 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       }
 
       if (tool === 'fill') {
-        const imgData = ctx.getImageData(0, 0, width, height);
-        const changed = floodFillImageData(imgData, pt.x, pt.y, color, Math.round(opacity * 255), 34);
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const changed = floodFillImageData(
+          imgData,
+          pt.x * scaleX,
+          pt.y * scaleY,
+          color,
+          Math.round(opacity * 255),
+          34
+        );
         if (changed) {
           ctx.putImageData(imgData, 0, 0);
-          pushHistory(ctx.getImageData(0, 0, width, height));
+          setupLogicalTransform(ctx);
+          pushHistory(ctx.getImageData(0, 0, canvas.width, canvas.height));
           commitCurrentCanvas();
         }
         return;
@@ -1627,6 +1688,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         return;
       }
 
+      setupLogicalTransform(ctx);
       snapshotBeforeStrokeRef.current =
         historyIdxRef.current >= 0 && historyRef.current[historyIdxRef.current]
           ? historyRef.current[historyIdxRef.current]
@@ -1640,21 +1702,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         pointsRef.current = [pt];
         lastMidRef.current = { x: pt.x, y: pt.y };
 
-        const isTextured =
-          tool === 'spray' ||
-          tool === 'crayon' ||
-          tool === 'coloredPencil' ||
-          tool === 'charcoal' ||
-          tool === 'softBrush' ||
-          tool === 'watercolor';
-
-        const isOpaqueSimple =
-          tool === 'eraser' ||
-          ((tool === 'brush' ||
-            tool === 'marker' ||
-            tool === 'paintBrush' ||
-            tool === 'ultraFinePencil') &&
-            opacity >= 0.99);
+        const isOpaqueDirect = tool === 'eraser' || (tool !== 'spray' && opacity >= 0.99);
 
         if (tool === 'eraser') {
           activeStrokeModeRef.current = 'direct';
@@ -1668,13 +1716,14 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             activeStrokeModeRef.current = 'preview-rebuild';
             previewCompositeAlphaRef.current = 1;
             preview.style.opacity = '';
-            pCtx.clearRect(0, 0, preview.width, preview.height);
+            clearCanvasPixels(preview);
+            setupLogicalTransform(pCtx);
             drawSmoothPath(pCtx, pointsRef.current, tool);
           } else {
             activeStrokeModeRef.current = 'eraser-rebuild';
             drawSmoothPath(ctx, pointsRef.current, tool);
           }
-        } else if (isOpaqueSimple) {
+        } else if (isOpaqueDirect) {
           activeStrokeModeRef.current = 'direct';
           previewCompositeAlphaRef.current = 1;
           drawStrokeDotAt(ctx, pt, tool, opacity);
@@ -1683,16 +1732,15 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const pCtx = preview?.getContext('2d');
           if (preview && pCtx) {
             activeStrokeModeRef.current = 'preview';
-            const compositeAlpha =
-              tool === 'pencil' ? Math.max(0.15, opacity * 0.88) : opacity;
-            previewCompositeAlphaRef.current = compositeAlpha;
-            preview.style.opacity = String(compositeAlpha);
-            pCtx.clearRect(0, 0, preview.width, preview.height);
+            previewCompositeAlphaRef.current = opacity;
+            preview.style.opacity = String(opacity);
+            clearCanvasPixels(preview);
+            setupLogicalTransform(pCtx);
             drawStrokeDotAt(pCtx, pt, tool, 1);
           } else {
             activeStrokeModeRef.current = 'direct';
             previewCompositeAlphaRef.current = 1;
-            drawStrokeDotAt(ctx, pt, tool, isTextured ? opacity : opacity);
+            drawStrokeDotAt(ctx, pt, tool, opacity);
           }
         }
       }
@@ -1817,7 +1865,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         const preview = previewCanvasRef.current;
         const pCtx = preview?.getContext('2d');
         if (pCtx && preview) {
-          pCtx.clearRect(0, 0, width, height);
+          clearCanvasPixels(preview);
+          setupLogicalTransform(pCtx);
           drawShapeOnCtx(pCtx, tool, shapeStartRef.current, pt);
         }
         return;
@@ -1895,11 +1944,13 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         const preview = previewCanvasRef.current;
         const pCtx = preview?.getContext('2d');
         if (preview && pCtx) {
-          pCtx.clearRect(0, 0, preview.width, preview.height);
+          clearCanvasPixels(preview);
+          setupLogicalTransform(pCtx);
           drawSmoothPath(pCtx, pointsRef.current, tool);
         }
       } else if (mode === 'eraser-rebuild' && snapshotBeforeStrokeRef.current) {
         ctx.putImageData(snapshotBeforeStrokeRef.current, 0, 0);
+        setupLogicalTransform(ctx);
         drawSmoothPath(ctx, pointsRef.current, tool);
       }
     };
@@ -1947,6 +1998,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       if (!ctx) return;
 
       const mode = activeStrokeModeRef.current;
+      setupLogicalTransform(ctx);
       if (
         (tool === 'line' || tool === 'rect' || tool === 'circle' || tool === 'triangle') &&
         shapeStartRef.current
@@ -1954,8 +2006,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         const pt = clientToCanvasPoint(e.clientX, e.clientY, 0.5);
         drawShapeOnCtx(ctx, tool, shapeStartRef.current, pt);
         shapeStartRef.current = null;
-        const pCtx = previewCanvasRef.current?.getContext('2d');
-        pCtx?.clearRect(0, 0, width, height);
+        clearCanvasPixels(previewCanvasRef.current);
       } else if (tool === 'eraser' && mode === 'direct') {
         const pt = clientToCanvasPoint(e.clientX, e.clientY, 1);
         const pts = pointsRef.current;
@@ -1971,6 +2022,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           mode === 'preview' ? previewCanvasRef.current?.getContext('2d') : ctx;
         const pts = pointsRef.current;
         if (targetCtx && pts.length >= 2) {
+          setupLogicalTransform(targetCtx);
           const last = pts[pts.length - 1];
           const startMid = lastMidRef.current ?? last;
           const baseAlpha = mode === 'preview' ? 1 : opacity;
@@ -1980,24 +2032,26 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const preview = previewCanvasRef.current;
           if (preview) {
             ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
             ctx.globalCompositeOperation = 'source-over';
             ctx.globalAlpha = previewCompositeAlphaRef.current;
             ctx.drawImage(preview, 0, 0);
             ctx.restore();
             preview.style.opacity = '';
-            preview.getContext('2d')?.clearRect(0, 0, preview.width, preview.height);
+            clearCanvasPixels(preview);
           }
         }
       } else if (mode === 'preview-rebuild') {
         const preview = previewCanvasRef.current;
         if (preview) {
           ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.globalCompositeOperation = 'source-over';
           ctx.globalAlpha = 1;
           ctx.drawImage(preview, 0, 0);
           ctx.restore();
           preview.style.opacity = '';
-          preview.getContext('2d')?.clearRect(0, 0, preview.width, preview.height);
+          clearCanvasPixels(preview);
         }
       }
 
@@ -2006,7 +2060,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       previewCompositeAlphaRef.current = 1;
       pointsRef.current = [];
       snapshotBeforeStrokeRef.current = null;
-      pushHistory(ctx.getImageData(0, 0, width, height));
+      if (canvas) {
+        pushHistory(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      }
       commitCurrentCanvas();
     };
 
@@ -2175,8 +2231,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           {/* Active Frame Canvas */}
           <canvas
             ref={canvasRef}
-            width={width}
-            height={height}
+            width={backingWidth}
+            height={backingHeight}
             style={{ touchAction: 'none' }}
             className="absolute inset-0 w-full h-full block"
           />
@@ -2184,8 +2240,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           {/* Shape Preview Overlay Canvas */}
           <canvas
             ref={previewCanvasRef}
-            width={width}
-            height={height}
+            width={backingWidth}
+            height={backingHeight}
             className="pointer-events-none absolute inset-0 w-full h-full block"
           />
 
