@@ -321,8 +321,8 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       if (!canvas) return 1 / Math.max(0.2, zoom);
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return 1 / Math.max(0.2, zoom);
-      return Math.max(width / rect.width, height / rect.height);
-    }, [width, height, zoom]);
+      return Math.max(canvas.width / rect.width, canvas.height / rect.height);
+    }, [zoom]);
 
     const redrawBezierPreview = useCallback(() => {
       const preview = previewCanvasRef.current;
@@ -928,8 +928,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       const canvas = canvasRef.current;
       if (!canvas) return { x: 0, y: 0, pressure };
       const rect = canvas.getBoundingClientRect();
-      const x = ((clientX - rect.left) / rect.width) * width;
-      const y = ((clientY - rect.top) / rect.height) * height;
+      if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0, pressure };
+      const x = (clientX - rect.left) * (canvas.width / rect.width);
+      const y = (clientY - rect.top) * (canvas.height / rect.height);
       return { x, y, pressure };
     };
 
@@ -1231,7 +1232,10 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           y: target.y + pivotY * target.height,
         };
         const rect = canvas.getBoundingClientRect();
-        const hitRadius = Math.max(22 * (width / rect.width), 22 * (height / rect.height));
+        const hitRadius =
+          rect.width > 0 && rect.height > 0
+            ? Math.max(22 * (canvas.width / rect.width), 22 * (canvas.height / rect.height))
+            : 22;
         if (Math.hypot(pt.x - activePivot.x, pt.y - activePivot.y) > hitRadius) return;
         rigDragRef.current = {
           pointerId: e.pointerId,
@@ -1619,10 +1623,10 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           style={{
             width: `${width}px`,
             height: `${height}px`,
-            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
             transformOrigin: 'center center',
           }}
-          className="relative shrink-0 shadow-[0_20px_60px_rgba(0,0,0,0.65)] ring-1 ring-blue-400/20 rounded-sm overflow-hidden transition-transform duration-75 ease-out will-change-transform"
+          className="relative shrink-0 shadow-[0_20px_60px_rgba(0,0,0,0.65)] ring-1 ring-blue-400/20 rounded-sm overflow-hidden"
         >
           {/* Paper Backdrop */}
           <div
@@ -1709,6 +1713,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
             ref={canvasRef}
             width={width}
             height={height}
+            style={{ touchAction: 'none' }}
             className="absolute inset-0 w-full h-full block"
           />
 
