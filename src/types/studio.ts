@@ -25,6 +25,7 @@ export type DrawingTool =
   | 'coloredPencil'
   | 'charcoal'
   | 'softBrush'
+  | 'softShade'
   | 'watercolor'
   | 'paintBrush'
   | 'ultraFinePencil'

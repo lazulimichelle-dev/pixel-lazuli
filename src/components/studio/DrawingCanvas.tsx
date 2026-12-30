@@ -201,6 +201,7 @@ async function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promi
 
 const MAX_HISTORY = 30;
 const MAX_BACKING_PIXELS = 2_400_000;
+const SOFT_SHADE_PASS_ALPHA = 0.12;
 
 function computeEffectiveDpr(logicalW: number, logicalH: number): number {
   const safeW = Math.max(1, logicalW);
@@ -338,6 +339,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
     const panStartRef = useRef({ clientX: 0, clientY: 0, panX: 0, panY: 0 });
     const pointsRef = useRef<Point[]>([]);
     const activeStrokeModeRef = useRef<'direct' | 'preview' | 'preview-rebuild' | 'eraser-rebuild' | null>(null);
+    const softShadeDabRef = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
     const previewCompositeAlphaRef = useRef<number>(1);
     const lastMidRef = useRef<{ x: number; y: number } | null>(null);
     const eraserRingRef = useRef<HTMLDivElement>(null);
@@ -1147,6 +1149,87 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
       ctx.restore();
     };
 
+    const getSoftShadeRadius = () => Math.max(4, strokeSize * 1.4);
+
+    const getSoftShadeDab = (radius: number): HTMLCanvasElement => {
+      const size = Math.max(8, Math.ceil(radius * 2));
+      const key = `${color}|${size}`;
+      const cached = softShadeDabRef.current;
+      if (cached && cached.key === key) return cached.canvas;
+
+      const dab = document.createElement('canvas');
+      dab.width = size;
+      dab.height = size;
+      const dCtx = dab.getContext('2d');
+      if (dCtx) {
+        const half = size / 2;
+        const grad = dCtx.createRadialGradient(half, half, 0, half, half, half);
+        grad.addColorStop(0, 'rgba(0,0,0,0.85)');
+        grad.addColorStop(0.35, 'rgba(0,0,0,0.48)');
+        grad.addColorStop(0.7, 'rgba(0,0,0,0.13)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        dCtx.fillStyle = grad;
+        dCtx.fillRect(0, 0, size, size);
+        dCtx.globalCompositeOperation = 'source-in';
+        dCtx.fillStyle = color;
+        dCtx.fillRect(0, 0, size, size);
+      }
+      softShadeDabRef.current = { key, canvas: dab };
+      return dab;
+    };
+
+    const stampSoftShadeDot = (
+      ctx: CanvasRenderingContext2D,
+      x: number,
+      y: number,
+      radius: number
+    ) => {
+      const dab = getSoftShadeDab(radius);
+      ctx.drawImage(dab, x - radius, y - radius, radius * 2, radius * 2);
+    };
+
+    const stampSoftShadeSegment = (
+      ctx: CanvasRenderingContext2D,
+      from: { x: number; y: number },
+      to: { x: number; y: number },
+      radius: number
+    ) => {
+      const dab = getSoftShadeDab(radius);
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const dist = Math.hypot(dx, dy);
+      const step = Math.max(1.5, radius * 0.28);
+      const count = Math.max(1, Math.ceil(dist / step));
+      const d = radius * 2;
+      for (let i = 1; i <= count; i++) {
+        const t = i / count;
+        ctx.drawImage(dab, from.x + dx * t - radius, from.y + dy * t - radius, d, d);
+      }
+    };
+
+    const stampSoftShadeQuad = (
+      ctx: CanvasRenderingContext2D,
+      start: { x: number; y: number },
+      ctrl: { x: number; y: number },
+      end: { x: number; y: number },
+      radius: number
+    ) => {
+      const dab = getSoftShadeDab(radius);
+      const approxLen =
+        Math.hypot(ctrl.x - start.x, ctrl.y - start.y) +
+        Math.hypot(end.x - ctrl.x, end.y - ctrl.y);
+      const step = Math.max(1.5, radius * 0.28);
+      const count = Math.max(1, Math.ceil(approxLen / step));
+      const d = radius * 2;
+      for (let i = 1; i <= count; i++) {
+        const t = i / count;
+        const u = 1 - t;
+        const x = u * u * start.x + 2 * u * t * ctrl.x + t * t * end.x;
+        const y = u * u * start.y + 2 * u * t * ctrl.y + t * t * end.y;
+        ctx.drawImage(dab, x - radius, y - radius, d, d);
+      }
+    };
+
     const drawSmoothPath = (ctx: CanvasRenderingContext2D, pts: Point[], activeTool: DrawingTool) => {
       if (pts.length === 0) return;
       const radius = Math.round((stabilizer / 100) * 4);
@@ -1259,6 +1342,16 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         ctx.globalAlpha = opacity;
         ctx.lineWidth = Math.max(2, strokeSize * 1.1);
         tracePath();
+      } else if (activeTool === 'softShade') {
+        ctx.globalAlpha = 1;
+        const radius = getSoftShadeRadius();
+        if (stablePoints.length === 1) {
+          stampSoftShadeDot(ctx, stablePoints[0].x, stablePoints[0].y, radius);
+        } else {
+          for (let i = 1; i < stablePoints.length; i++) {
+            stampSoftShadeSegment(ctx, stablePoints[i - 1], stablePoints[i], radius);
+          }
+        }
       } else if (activeTool === 'watercolor') {
         ctx.globalAlpha = opacity * 0.35;
         ctx.lineWidth = Math.max(3, strokeSize * 1.45);
@@ -1331,6 +1424,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, Math.max(1, strokeSize * 0.55), 0, Math.PI * 2);
         ctx.fill();
+      } else if (activeTool === 'softShade') {
+        ctx.globalAlpha = baseAlpha;
+        stampSoftShadeDot(ctx, pt.x, pt.y, getSoftShadeRadius());
       } else if (activeTool === 'ultraFinePencil') {
         ctx.globalAlpha = baseAlpha;
         const w = computeUltraFineWidth(ultraFineSize, pt.pressure, lastPointerTypeRef.current);
@@ -1455,6 +1551,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         ctx.globalAlpha = baseAlpha;
         ctx.lineWidth = Math.max(2, strokeSize * 1.1);
         traceQuad();
+      } else if (activeTool === 'softShade') {
+        ctx.globalAlpha = baseAlpha;
+        stampSoftShadeQuad(ctx, startMid, ctrlPt, endMid, getSoftShadeRadius());
       } else if (activeTool === 'watercolor') {
         ctx.globalAlpha = baseAlpha * 0.35;
         ctx.lineWidth = Math.max(3, strokeSize * 1.45);
@@ -1730,7 +1829,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
         pointsRef.current = [pt];
         lastMidRef.current = { x: pt.x, y: pt.y };
 
-        const isOpaqueDirect = tool === 'eraser' || (tool !== 'spray' && opacity >= 0.99);
+        const isOpaqueDirect =
+          tool === 'eraser' || (tool !== 'spray' && tool !== 'softShade' && opacity >= 0.99);
+        const passPreviewAlpha = tool === 'softShade' ? SOFT_SHADE_PASS_ALPHA * opacity : opacity;
 
         if (tool === 'eraser') {
           activeStrokeModeRef.current = 'direct';
@@ -1742,8 +1843,9 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const pCtx = preview?.getContext('2d');
           if (preview && pCtx) {
             activeStrokeModeRef.current = 'preview-rebuild';
-            previewCompositeAlphaRef.current = 1;
-            preview.style.opacity = '';
+            const rebuildAlpha = tool === 'softShade' ? SOFT_SHADE_PASS_ALPHA * opacity : 1;
+            previewCompositeAlphaRef.current = rebuildAlpha;
+            preview.style.opacity = tool === 'softShade' ? String(rebuildAlpha) : '';
             clearCanvasPixels(preview);
             setupLogicalTransform(pCtx);
             drawSmoothPath(pCtx, pointsRef.current, tool);
@@ -1760,15 +1862,15 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           const pCtx = preview?.getContext('2d');
           if (preview && pCtx) {
             activeStrokeModeRef.current = 'preview';
-            previewCompositeAlphaRef.current = opacity;
-            preview.style.opacity = String(opacity);
+            previewCompositeAlphaRef.current = passPreviewAlpha;
+            preview.style.opacity = String(passPreviewAlpha);
             clearCanvasPixels(preview);
             setupLogicalTransform(pCtx);
             drawStrokeDotAt(pCtx, pt, tool, 1);
           } else {
             activeStrokeModeRef.current = 'direct';
             previewCompositeAlphaRef.current = 1;
-            drawStrokeDotAt(ctx, pt, tool, opacity);
+            drawStrokeDotAt(ctx, pt, tool, passPreviewAlpha);
           }
         }
       }
@@ -2075,7 +2177,7 @@ export const DrawingCanvas = React.forwardRef<DrawingCanvasHandle, DrawingCanvas
           ctx.save();
           ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.globalCompositeOperation = 'source-over';
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = previewCompositeAlphaRef.current;
           ctx.drawImage(preview, 0, 0);
           ctx.restore();
           preview.style.opacity = '';

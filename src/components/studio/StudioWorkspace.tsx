@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronUp,
   Circle,
+  Cloud,
   Copy,
   Feather,
   Download,
@@ -135,6 +136,7 @@ const TOOL_ITEMS: { id: DrawingTool; label: string; icon: React.ComponentType<{ 
   { id: 'spray', label: 'Spray', icon: SprayCan },
   { id: 'charcoal', label: 'Carvão', icon: Mountain },
   { id: 'softBrush', label: 'Esfumar', icon: Blend },
+  { id: 'softShade', label: 'Sombreado leve', icon: Cloud },
   { id: 'watercolor', label: 'Aquarela', icon: Droplets },
   { id: 'paintBrush', label: 'Pincel de pintura', icon: Paintbrush },
   { id: 'marker', label: 'Marcador', icon: Highlighter },
@@ -720,7 +722,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const activateTool = async (nextTool: DrawingTool) => {
     const toolsThatPaintOnTheWholeArtwork: DrawingTool[] = [
-      'brush', 'pencil', 'ultraFinePencil', 'coloredPencil', 'crayon', 'spray', 'charcoal', 'softBrush', 'watercolor', 'paintBrush', 'marker', 'eraser', 'fill', 'bezier', 'line', 'rect', 'circle', 'triangle', 'eyedropper',
+      'brush', 'pencil', 'ultraFinePencil', 'coloredPencil', 'crayon', 'spray', 'charcoal', 'softBrush', 'softShade', 'watercolor', 'paintBrush', 'marker', 'eraser', 'fill', 'bezier', 'line', 'rect', 'circle', 'triangle', 'eyedropper',
     ];
     if (toolsThatPaintOnTheWholeArtwork.includes(nextTool) && sceneElements.length > 0) {
       try {
