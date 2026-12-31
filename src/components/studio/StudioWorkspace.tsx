@@ -1530,8 +1530,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-[#080D1B] text-slate-100 overflow-hidden select-none">
       {/* Top Studio Header Bar */}
-      <header className="h-14 shrink-0 px-2 sm:px-4 border-b border-slate-800/90 bg-[#0D1428]/95 backdrop-blur-md flex items-center justify-between gap-2 z-30">
-        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+      <header className="h-11 sm:h-12 shrink-0 px-1.5 sm:px-3 border-b border-slate-800/90 bg-[#0D1428]/95 backdrop-blur-md flex items-center justify-between gap-1 sm:gap-2 z-30">
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1 max-w-[160px] sm:max-w-none sm:flex-none">
           <button
             type="button"
             onClick={async () => {
@@ -1539,9 +1539,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               onExitStudio();
             }}
             aria-label="Voltar ao início"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-300 hover:text-white hover:bg-slate-800/80 transition-colors shrink-0"
+            className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800/80 transition-colors shrink-0"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
 
           <input
@@ -1549,7 +1549,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
             value={draft.title}
             onChange={(e) => persistDraft({ ...draft, title: e.target.value })}
             aria-label="Nome do projeto"
-            className="min-w-0 w-32 sm:w-52 bg-transparent hover:bg-slate-800/50 focus:bg-slate-800/80 rounded-lg px-2 py-1.5 text-sm font-semibold text-white outline-none border border-transparent focus:border-blue-500/60 truncate"
+            className="min-w-0 flex-1 sm:flex-none sm:w-48 bg-transparent hover:bg-slate-800/50 focus:bg-slate-800/80 rounded-lg px-1.5 py-1 text-xs sm:text-sm font-semibold text-white outline-none border border-transparent focus:border-blue-500/60 truncate"
           />
 
           {/* Scene Selector */}
@@ -1557,7 +1557,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setScenesMenuOpen((v) => !v)}
-              className="min-h-[38px] px-3 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[34px] px-2.5 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
             >
               <Film className="w-3.5 h-3.5 text-blue-400" />
               <span className="max-w-[120px] truncate">{activeScene.title}</span>
@@ -1599,24 +1599,24 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         </div>
 
         {/* Center Undo/Redo & Zoom */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <button
             type="button"
             disabled={!canUndo || isPlaying}
             onClick={() => canvasHandleRef.current?.undo()}
             aria-label="Desfazer"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-200 hover:bg-slate-800 disabled:opacity-30 transition-colors"
+            className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg text-slate-200 hover:bg-slate-800 disabled:opacity-30 transition-colors"
           >
-            <Undo2 className="w-5 h-5" />
+            <Undo2 className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
           <button
             type="button"
             disabled={!canRedo || isPlaying}
             onClick={() => canvasHandleRef.current?.redo()}
             aria-label="Refazer"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-200 hover:bg-slate-800 disabled:opacity-30 transition-colors"
+            className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg text-slate-200 hover:bg-slate-800 disabled:opacity-30 transition-colors"
           >
-            <Redo2 className="w-5 h-5" />
+            <Redo2 className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
 
           <div className="hidden sm:flex items-center gap-0.5 ml-1 pl-2 border-l border-slate-800">
@@ -1624,14 +1624,14 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               type="button"
               onClick={() => canvasHandleRef.current?.zoomBy(0.85)}
               aria-label="Diminuir zoom"
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
+              className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
             >
               <ZoomOut className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => canvasHandleRef.current?.resetView()}
-              className="min-h-[38px] px-2 rounded-lg text-xs font-mono-nums text-slate-300 hover:bg-slate-800"
+              className="min-h-[34px] px-2 rounded-lg text-xs font-mono-nums text-slate-300 hover:bg-slate-800"
             >
               {zoomPercent}%
             </button>
@@ -1639,7 +1639,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               type="button"
               onClick={() => canvasHandleRef.current?.zoomBy(1.18)}
               aria-label="Aumentar zoom"
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
+              className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
             >
               <ZoomIn className="w-4 h-4" />
             </button>
@@ -1647,7 +1647,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         </div>
 
         {/* Right Actions */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -1655,29 +1655,30 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               showToast('Projeto salvo localmente');
             }}
             aria-label="Salvar projeto"
-            className="hidden sm:flex min-h-[40px] px-3 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-xs font-medium text-slate-200 items-center gap-1.5 transition-colors"
+            className="hidden sm:flex min-h-[36px] px-2.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 text-xs font-medium text-slate-200 items-center gap-1.5 transition-colors"
           >
-            <Save className="w-4 h-4 text-blue-400" />
+            <Save className="w-3.5 h-3.5 text-blue-400" />
             <span>{savingState === 'saving' ? 'Salvando...' : 'Salvo'}</span>
           </button>
 
-          <button type="button" onClick={() => setAssistantOpen(true)} aria-label="Minha Assistente IA" className="min-h-[40px] px-3 rounded-xl bg-violet-600/20 border border-violet-500/40 text-xs font-semibold text-violet-200 flex items-center gap-1.5"><Bot className="w-4 h-4"/><span className="hidden sm:inline">Minha IA</span></button>
+          <button type="button" onClick={() => setAssistantOpen(true)} aria-label="Minha Assistente IA" className="min-h-[34px] min-w-[34px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-lg bg-violet-600/20 border border-violet-500/40 text-xs font-semibold text-violet-200 flex items-center justify-center gap-1.5"><Bot className="w-4 h-4"/><span className="hidden sm:inline">Minha IA</span></button>
           <button
             type="button"
             onClick={() => setActionsSheetOpen(true)}
             aria-label="Abrir biblioteca de personagens e importação"
-            className="min-h-[44px] px-3 sm:px-4 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            className="min-h-[34px] sm:min-h-[36px] px-2 sm:px-3 rounded-lg bg-violet-600 hover:bg-violet-500 text-[11px] sm:text-xs font-semibold text-white flex items-center gap-1 transition-colors whitespace-nowrap"
           >
-            <GitFork className="w-4 h-4" />
-            <span>Personagens</span>
+            <GitFork className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Personagens</span>
+            <span className="sm:hidden">Pers.</span>
           </button>
           <button
             type="button"
             onClick={() => setActionsSheetOpen(true)}
             aria-label="Abrir exportação e preservação"
-            className="min-h-[44px] px-3 sm:px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            className="min-h-[34px] sm:min-h-[36px] px-2 sm:px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-[11px] sm:text-xs font-semibold text-white flex items-center gap-1 transition-colors whitespace-nowrap"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-3.5 h-3.5 shrink-0" />
             <span>Exportar</span>
           </button>
         </div>
@@ -2120,23 +2121,23 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           </div>
 
           {/* Mobile/Tablet Compact Tool Bar (Thumb-reachable!) */}
-          <div className="lg:hidden shrink-0 border-t border-slate-800/90 bg-[#0D1428] px-2 py-1.5 flex items-center gap-1.5">
+          <div className="lg:hidden shrink-0 border-t border-slate-800/90 bg-[#0D1428] px-1.5 py-1 flex items-center gap-1">
             <button
               type="button"
               aria-label="Cor e Espessura"
               onClick={() => setColorSheetOpen(true)}
-              className="min-h-[44px] px-2.5 rounded-xl border border-slate-700 bg-slate-900 flex items-center gap-2 shrink-0"
+              className="min-h-[36px] px-2 rounded-lg border border-slate-700 bg-slate-900 flex items-center gap-1.5 shrink-0"
             >
               <span
-                className="w-5 h-5 rounded-full border border-white/40"
+                className="w-4 h-4 rounded-full border border-white/40"
                 style={{ backgroundColor: color }}
               />
-              <span className="font-mono-nums text-xs text-slate-200">
+              <span className="font-mono-nums text-[11px] text-slate-200">
                 {tool === 'ultraFinePencil' ? `${ultraFineSize.toFixed(1)}px` : `${strokeSize}px`}
               </span>
             </button>
 
-            <div className="flex-1 flex items-center gap-1 overflow-x-auto studio-scroll">
+            <div className="flex-1 flex items-center gap-0.5 overflow-x-auto studio-scroll">
               {TOOL_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = tool === item.id;
@@ -2146,14 +2147,14 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                     type="button"
                     aria-label={item.label}
                     onClick={() => void activateTool(item.id)}
-                    className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
+                    className={`min-h-[36px] min-w-[36px] px-1.5 rounded-lg flex items-center justify-center gap-1 shrink-0 transition-colors ${
                       active
                         ? 'bg-blue-600 text-white'
                         : 'text-slate-300 hover:bg-slate-800/80'
                     }`}
                   >
                     <Icon className="w-4 h-4" />
-                    <span className="text-xs font-medium whitespace-nowrap hidden sm:inline">
+                    <span className="text-[11px] font-medium whitespace-nowrap hidden sm:inline">
                       {item.label}
                     </span>
                   </button>
@@ -2423,18 +2424,18 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         )}
 
         {/* Timeline Control Strip */}
-        <div className="px-2 sm:px-4 py-1.5 flex items-center justify-between gap-2 border-b border-slate-800/70">
-          <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="px-1.5 sm:px-3 py-1 flex items-center justify-between gap-1 border-b border-slate-800/70 overflow-x-auto studio-scroll">
+          <div className="flex items-center gap-1 flex-nowrap shrink-0">
             <button
               type="button"
               onClick={() => setIsPlaying((p) => !p)}
-              className={`min-h-[44px] px-3 sm:px-4 rounded-xl font-semibold text-xs sm:text-sm flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`min-h-[34px] sm:min-h-[38px] px-2 sm:px-3 rounded-lg font-semibold text-[11px] sm:text-xs flex items-center gap-1 transition-colors whitespace-nowrap ${
                 isPlaying
                   ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                   : 'bg-blue-600 hover:bg-blue-500 text-white'
               }`}
             >
-              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              {isPlaying ? <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
               <span>{isPlaying ? 'Pausar' : 'Reproduzir'}</span>
             </button>
 
@@ -2444,17 +2445,17 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 onUpdatePreferences({ onionSkinEnabled: !preferences.onionSkinEnabled })
               }
               title="Onion Skin (Papel vegetal)"
-              className={`min-h-[44px] px-2.5 sm:px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`min-h-[34px] min-w-[34px] sm:min-h-[38px] px-1.5 sm:px-2.5 rounded-lg border text-[11px] sm:text-xs font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
                 preferences.onionSkinEnabled
                   ? 'border-blue-500/60 bg-blue-500/15 text-blue-300'
                   : 'border-slate-800 text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Eye className="w-4 h-4" />
+              <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span className="hidden sm:inline">Onion Skin</span>
             </button>
 
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center gap-1 flex-nowrap shrink-0">
               {recordingPhase === 'recording' ? (
                 <button
                   type="button"
@@ -2464,24 +2465,24 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                       : 'Gravando somente a camada deste desenho.'
                   }
                   onClick={() => void handleFinalizeRecording()}
-                  className="min-h-[44px] px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap"
+                  className="min-h-[34px] sm:min-h-[38px] px-2 sm:px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <span className="h-2.5 w-2.5 rounded-full bg-white animate-pulse shrink-0" />
+                  <span className="h-2 w-2 rounded-full bg-white animate-pulse shrink-0" />
                   <span className="font-mono-nums">{formatRecordingDuration(recordingStats.elapsedMs)}</span>
                   <span className="hidden sm:inline font-mono-nums opacity-80">· {recordingStats.snapshotCount}q</span>
                   {recordingSession?.sourceFrameId && activeFrame.id !== recordingSession.sourceFrameId && (
-                    <span className="px-1.5 py-0.5 rounded bg-black/25 text-[10px] font-medium">
+                    <span className="px-1 py-0.5 rounded bg-black/25 text-[9px] font-medium">
                       só desenho
                     </span>
                   )}
-                  <Square className="h-3.5 w-3.5 fill-current shrink-0" />
+                  <Square className="h-3 w-3 fill-current shrink-0" />
                   <span>Finalizar</span>
                 </button>
               ) : recordingPhase === 'finalizing' ? (
                 <button
                   type="button"
                   disabled
-                  className="min-h-[44px] px-3 rounded-xl bg-blue-600/70 text-white text-xs font-semibold flex items-center gap-2 opacity-90 cursor-wait whitespace-nowrap"
+                  className="min-h-[34px] sm:min-h-[38px] px-2 sm:px-3 rounded-lg bg-blue-600/70 text-white text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 opacity-90 cursor-wait whitespace-nowrap"
                 >
                   <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                   <span className="font-mono-nums">
@@ -2493,10 +2494,11 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                   type="button"
                   disabled={isPlaying}
                   onClick={handleRequestStartRecording}
-                  className="min-h-[44px] px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-xs font-semibold flex items-center gap-2 disabled:opacity-40 whitespace-nowrap"
+                  className="min-h-[34px] sm:min-h-[38px] px-2 sm:px-3 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 whitespace-nowrap"
                 >
-                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500 shrink-0" />
-                  <span>Gravar desenho</span>
+                  <span className="h-2 w-2 rounded-full bg-rose-500 shrink-0" />
+                  <span className="hidden sm:inline">Gravar desenho</span>
+                  <span className="sm:hidden">Gravar</span>
                 </button>
               )}
 
@@ -2505,11 +2507,15 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                   <a
                     href={cleanRecordingUrl}
                     download={cleanRecordingFilename || `${sanitizeFilename(draft.title)}-processo.mp4`}
-                    className="min-h-[44px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                    className="min-h-[34px] sm:min-h-[38px] px-2 sm:px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
                   >
-                    <Download className="h-4 w-4 shrink-0" />
-                    <span>
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden sm:inline">
                       Baixar gravação
+                      {readyDurationSec ? ` (${formatRecordingDuration(readyDurationSec * 1000)})` : ''}
+                    </span>
+                    <span className="sm:hidden">
+                      Baixar
                       {readyDurationSec ? ` (${formatRecordingDuration(readyDurationSec * 1000)})` : ''}
                     </span>
                   </a>
@@ -2518,21 +2524,21 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                     aria-label="Descartar gravação pronta"
                     title="Descartar gravação"
                     onClick={() => setConfirmDiscardAction('discard-current')}
-                    className="min-h-[44px] min-w-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center"
+                    className="min-h-[34px] min-w-[32px] sm:min-h-[38px] sm:min-w-[36px] rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center"
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 </>
               )}
             </div>
 
-            <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-xl px-2 min-h-[44px]">
-              <span className="text-[11px] text-slate-400">FPS</span>
+            <div className="flex items-center gap-0.5 bg-slate-900 border border-slate-800 rounded-lg px-1.5 min-h-[34px] sm:min-h-[38px]">
+              <span className="text-[10px] text-slate-400">FPS</span>
               <select
                 aria-label="Quadros por segundo (FPS)"
                 value={draft.fps}
                 onChange={(e) => persistDraft({ ...draft, fps: Number(e.target.value) }, true)}
-                className="bg-transparent text-xs font-mono-nums font-semibold text-blue-300 outline-none cursor-pointer"
+                className="bg-transparent text-[11px] font-mono-nums font-semibold text-blue-300 outline-none cursor-pointer"
               >
                 {[1, 2, 4, 6, 8, 10, 12, 16, 24].map((f) => (
                   <option key={f} value={f} className="bg-[#0D1428] text-slate-100">
@@ -2543,7 +2549,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -2552,9 +2558,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               }}
               title="Pré-visualizar animação"
               aria-label="Pré-visualizar animação"
-              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 flex items-center justify-center gap-1.5"
+              className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] px-1.5 sm:px-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 flex items-center justify-center gap-1"
             >
-              <Maximize2 className="w-4 h-4" />
+              <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span className="hidden md:inline text-xs font-medium">Prévia</span>
             </button>
 
@@ -2562,12 +2568,12 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               type="button"
               onClick={() => setTimelineExpanded((v) => !v)}
               aria-label={timelineExpanded ? 'Recolher linha do tempo' : 'Expandir linha do tempo'}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-300 hover:bg-slate-800"
+              className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800"
             >
               {timelineExpanded ? (
-                <ChevronDown className="w-5 h-5" />
+                <ChevronDown className="w-4 h-4 sm:w-5 sm:h-5" />
               ) : (
-                <ChevronUp className="w-5 h-5" />
+                <ChevronUp className="w-4 h-4 sm:w-5 sm:h-5" />
               )}
             </button>
           </div>
@@ -2575,13 +2581,13 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
         {/* Frames Strip */}
         {timelineExpanded && (
-          <div className="px-2 sm:px-4 py-2.5 flex items-center gap-2.5 overflow-x-auto studio-scroll">
+          <div className="px-1.5 sm:px-3 py-1.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto studio-scroll">
             {activeScene.frames.map((frm, idx) => {
               const selected = frm.id === activeFrame.id;
               return (
                 <div
                   key={frm.id}
-                  className={`shrink-0 flex flex-col gap-1 transition-transform ${
+                  className={`shrink-0 flex flex-col gap-0.5 transition-transform ${
                     selected ? 'scale-[1.02]' : ''
                   }`}
                 >
@@ -2591,7 +2597,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                       setIsPlaying(false);
                       setActiveFrameId(frm.id);
                     }}
-                    className={`relative w-20 h-14 sm:w-24 sm:h-16 rounded-xl border-2 overflow-hidden transition-colors ${
+                    className={`relative w-14 h-10 sm:w-20 sm:h-14 rounded-lg border-2 overflow-hidden transition-colors ${
                       selected
                         ? 'border-blue-500 ring-2 ring-blue-500/30'
                         : 'border-slate-800 hover:border-slate-600'
@@ -2645,7 +2651,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                         ))}
                       </div>
                     </div>
-                    <span className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-slate-950/75 text-[10px] font-mono-nums text-slate-200">
+                    <span className="absolute bottom-0.5 left-1 px-1 rounded bg-slate-950/75 text-[9px] font-mono-nums text-slate-200">
                       {idx + 1}
                     </span>
                   </button>
@@ -2654,25 +2660,25 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
             })}
 
             {/* Frame Actions */}
-            <div className="shrink-0 flex items-center gap-1.5 pl-1">
+            <div className="shrink-0 flex items-center gap-1 pl-0.5">
               <button
                 type="button"
                 onClick={handleAddFrame}
                 title="Novo quadro"
-                className="w-16 h-14 sm:w-20 sm:h-16 rounded-xl border border-dashed border-blue-500/50 bg-blue-500/10 hover:bg-blue-500/20 text-blue-300 flex flex-col items-center justify-center gap-1 transition-colors"
+                className="w-12 h-10 sm:w-16 sm:h-14 rounded-lg border border-dashed border-blue-500/50 bg-blue-500/10 hover:bg-blue-500/20 text-blue-300 flex flex-col items-center justify-center gap-0.5 transition-colors"
               >
-                <Plus className="w-5 h-5" />
-                <span className="text-[11px] font-medium">Quadro</span>
+                <Plus className="w-4 h-4" />
+                <span className="text-[9px] sm:text-[10px] font-medium leading-none">Quadro</span>
               </button>
 
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center gap-1">
+              <div className="flex items-center gap-0.5 sm:flex-col sm:gap-1">
+                <div className="flex items-center gap-0.5 sm:gap-1">
                   <button
                     type="button"
                     disabled={activeFrameIndex === 0}
                     onClick={() => handleMoveFrame(-1)}
                     aria-label="Mover quadro para esquerda"
-                    className="w-9 h-7 rounded-lg bg-slate-800/80 hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-200"
+                    className="w-8 h-9 sm:w-9 sm:h-6 rounded-lg bg-slate-800/80 hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-200"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -2681,18 +2687,18 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                     disabled={activeFrameIndex >= activeScene.frames.length - 1}
                     onClick={() => handleMoveFrame(1)}
                     aria-label="Mover quadro para direita"
-                    className="w-9 h-7 rounded-lg bg-slate-800/80 hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-200"
+                    className="w-8 h-9 sm:w-9 sm:h-6 rounded-lg bg-slate-800/80 hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-200"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5 sm:gap-1">
                   <button
                     type="button"
                     onClick={handleDuplicateFrame}
                     title="Duplicar quadro"
                     aria-label="Duplicar quadro"
-                    className="w-9 h-7 rounded-lg bg-slate-800/80 hover:bg-slate-800 flex items-center justify-center text-slate-200"
+                    className="w-8 h-9 sm:w-9 sm:h-6 rounded-lg bg-slate-800/80 hover:bg-slate-800 flex items-center justify-center text-slate-200"
                   >
                     <Copy className="w-3.5 h-3.5" />
                   </button>
@@ -2702,7 +2708,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                     onClick={handleDeleteFrame}
                     title="Excluir quadro"
                     aria-label="Excluir quadro"
-                    className="w-9 h-7 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 hover:text-rose-400 disabled:opacity-30 flex items-center justify-center text-slate-300"
+                    className="w-8 h-9 sm:w-9 sm:h-6 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 hover:text-rose-400 disabled:opacity-30 flex items-center justify-center text-slate-300"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
